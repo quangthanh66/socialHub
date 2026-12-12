@@ -1,0 +1,8 @@
+# Bắt đầu với brand demo để chạy thử. Xem accounts.example.yaml để thêm tài khoản thật.
+brands:
+  - id: demo
+    name: "Demo"
+    language: vi
+    knowledge_file: knowledge/brand.md
+    accounts:
+      demo: {}

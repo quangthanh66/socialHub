@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SocialHub</title>
+<script src="/static/chart.umd.js"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --mute:#6b7385; --line:#e4e7ec; --acc:#3a5bd9;
+          --ok:#1f9d55; --warn:#c77700; --bad:#d64545; --chip:#eef1f6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:24px; padding:0 24px; background:var(--card); border-bottom:1px solid var(--line); height:56px; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0; letter-spacing:-.2px; }
+  nav { display:flex; gap:4px; }
+  nav button { border:0; background:none; padding:8px 12px; border-radius:6px; cursor:pointer; color:var(--mute); font:inherit; }
+  nav button.on { background:var(--chip); color:var(--ink); font-weight:600; }
+  .status { margin-left:auto; display:flex; gap:8px; font-size:12px; }
+  main { max-width:1200px; margin:0 auto; padding:24px; }
+  .grid { display:grid; gap:16px; }
+  .g4 { grid-template-columns:repeat(4,1fr); } .g2 { grid-template-columns:1fr 1fr; }
+  @media (max-width:900px){ .g4,.g2{ grid-template-columns:1fr 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .card h3 { margin:0 0 12px; font-size:14px; }
+  .kpi .v { font-size:28px; font-weight:700; }
+  .kpi .l { color:var(--mute); font-size:12px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--mute); font-weight:600; }
+  .chip { display:inline-block; padding:1px 8px; border-radius:99px; background:var(--chip); font-size:12px; margin:1px 2px 1px 0; white-space:nowrap; }
+  .s-published,.s-auto_replied,.s-replied { background:#e3f5ea; color:var(--ok); }
+  .s-scheduled,.s-publishing { background:#e8edfb; color:var(--acc); }
+  .s-failed,.s-error { background:#fbe9e9; color:var(--bad); }
+  .s-escalated,.s-partial { background:#fdf1dc; color:var(--warn); }
+  .s-draft,.s-cancelled,.s-ignored { background:var(--chip); color:var(--mute); }
+  button.b { border:1px solid var(--line); background:#fff; border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button.p { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button.b:disabled { opacity:.5; cursor:default; }
+  input, textarea, select { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:6px; width:100%; background:#fff; }
+  textarea { min-height:110px; resize:vertical; }
+  label { display:block; font-size:12px; color:var(--mute); margin:10px 0 4px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .mute { color:var(--mute); } .small { font-size:12px; }
+  .acc-pick label { display:inline-flex; gap:6px; align-items:center; color:var(--ink); font-size:13px; margin:2px 12px 2px 0; }
+  .acc-pick input { width:auto; }
+  .msg { white-space:pre-wrap; }
+  .hidden { display:none; }
+  .toast { position:fixed; bottom:20px; right:20px; background:var(--ink); color:#fff; padding:10px 14px; border-radius:8px; opacity:0; transition:.2s; }
+  .toast.on { opacity:1; }
+  .bar { height:8px; background:var(--chip); border-radius:99px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--ok); }
+</style>
+</head>
+<body>
+<header>
+  <h1>SocialHub</h1>
+  <nav id="nav">
+    <button data-tab="overview" class="on">Tổng quan</button>
+    <button data-tab="posts">Lịch đăng bài</button>
+    <button data-tab="inbox">Hộp thư <span id="escBadge" class="chip s-escalated hidden"></span></button>
+    <button data-tab="report">Báo cáo</button>
+    <button data-tab="logs">Nhật ký</button>
+  </nav>
+  <div class="status" id="sysStatus"></div>
+</header>
+
+<main>
+  <!-- TỔNG QUAN -->
+  <section id="tab-overview">
+    <div class="grid g4" id="kpis"></div>
+    <div class="grid g2" style="margin-top:16px">
+      <div class="card"><h3>Tiến độ đăng bài tuần này</h3><div id="progress"></div></div>
+      <div class="card"><h3>Sắp đăng</h3><div id="upcoming"></div></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3>Follower theo tài khoản (30 ngày)</h3><canvas id="chartFollowers" height="90"></canvas></div>
+  </section>
+
+  <!-- LỊCH ĐĂNG -->
+  <section id="tab-posts" class="hidden">
+    <div class="grid g2">
+      <div class="card">
+        <h3>Tạo bài đăng</h3>
+        <label>Đăng lên tài khoản</label><div id="accPick" class="acc-pick"></div>
+        <label>Nội dung (caption)</label><textarea id="pCaption"></textarea>
+        <label>Tiêu đề (YouTube, không bắt buộc)</label><input id="pTitle">
+        <label>Link ảnh/video công khai (Instagram bắt buộc)</label><input id="pUrl" placeholder="https://example.com/uploads/anh.jpg">
+        <label>Hoặc chọn file trên máy (YouTube/TikTok/Facebook)</label><input type="file" id="pFile">
+        <label>Thời gian đăng (để trống = đăng ngay)</label><input type="datetime-local" id="pWhen">
+        <div class="row" style="margin-top:14px">
+          <button class="b p" id="btnSchedule">Lên lịch</button>
+          <button class="b" id="btnDraft">Lưu nháp</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Danh sách bài</h3>
+        <div class="row" style="margin-bottom:8px">
+          <select id="pFilter" style="width:auto">
+            <option value="">Tất cả</option><option value="scheduled">Đã lên lịch</option><option value="draft">Nháp</option>
+            <option value="published">Đã đăng</option><option value="partial">Đăng một phần</option><option value="failed">Lỗi</option>
+          </select>
+          <button class="b" onclick="runJob('publish')">Đăng bài đến giờ ngay</button>
+        </div>
+        <div id="postList"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HỘP THƯ -->
+  <section id="tab-inbox" class="hidden">
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <select id="iFilter" style="width:auto">
+          <option value="escalated">Cần người xử lý</option><option value="auto_replied">Claude đã trả lời</option>
+          <option value="replied">Nhân viên đã trả lời</option><option value="ignored">Bỏ qua</option><option value="">Tất cả</option>
+        </select>
+        <select id="iAccount" style="width:auto"><option value="">Mọi tài khoản</option></select>
+        <button class="b" onclick="runJob('inbox')">Quét hộp thư ngay</button>
+      </div>
+      <div id="inboxList"></div>
+    </div>
+  </section>
+
+  <!-- BÁO CÁO -->
+  <section id="tab-report" class="hidden">
+    <div class="row" style="margin-bottom:12px">
+      <select id="rDays" style="width:auto"><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="90">90 ngày</option></select>
+      <select id="rMetric" style="width:auto"></select>
+      <button class="b" onclick="runJob('stats')">Cập nhật số liệu ngay</button>
+    </div>
+    <div class="card"><canvas id="chartMetric" height="90"></canvas></div>
+    <div class="card" style="margin-top:16px"><h3>Chi tiết theo tài khoản</h3><div id="reportTable"></div></div>
+  </section>
+
+  <!-- NHẬT KÝ -->
+  <section id="tab-logs" class="hidden">
+    <div class="card"><div id="logList"></div></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => (s ?? '').toString().replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', {dateStyle:'short', timeStyle:'short'}) : '—';
+const ST = {draft:'Nháp', scheduled:'Đã lên lịch', publishing:'Đang đăng', published:'Đã đăng', partial:'Một phần', failed:'Lỗi', cancelled:'Đã hủy',
+            escalated:'Cần xử lý', auto_replied:'Claude đã trả lời', replied:'Đã trả lời', ignored:'Bỏ qua', new:'Mới', error:'Lỗi'};
+const PL = {facebook:'Facebook', instagram:'Instagram', youtube:'YouTube', tiktok:'TikTok', demo:'Demo'};
+const chip = s => `<span class="chip s-${s}">${ST[s] || s}</span>`;
+let BRANDS = [], ACC = {}, charts = {};
+
+function accLabel(k){ const a = ACC[k]; return a ? `${a.brand_name} · ${PL[a.platform]||a.platform}` : k; }
+function toast(t){ const el = $('#toast'); el.textContent = t; el.classList.add('on'); setTimeout(()=>el.classList.remove('on'), 2600); }
+async function api(path, opt={}) {
+  const r = await fetch(path, {headers: opt.body && !(opt.body instanceof FormData) ? {'Content-Type':'application/json'} : {}, ...opt});
+  const d = await r.json().catch(()=>({}));
+  if (!r.ok) throw new Error(d.detail || r.statusText);
+  return d;
+}
+async function runJob(name){ toast('Đang chạy…'); try { await api(`/api/jobs/${name}/run`, {method:'POST'}); toast('Xong'); refresh(); } catch(e){ toast(e.message); } }
+
+// ---- tabs ----
+let TAB = 'overview';
+$('#nav').onclick = e => { const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('on', x===b));
+  TAB = b.dataset.tab; document.querySelectorAll('main section').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-'+TAB)); refresh(); };
+
+async function loadBrands(){
+  const d = await api('/api/brands'); BRANDS = d.brands; ACC = {};
+  BRANDS.forEach(b => b.accounts.forEach(a => ACC[a.account_key] = a));
+  $('#sysStatus').innerHTML = `<span class="chip ${d.claude_ready?'s-published':'s-failed'}">Claude ${d.claude_ready?'sẵn sàng':'chưa có API key'}</span>
+     <span class="chip ${d.auto_reply?'s-published':'s-draft'}">Tự trả lời ${d.auto_reply?'BẬT':'TẮT'}</span>`;
+  $('#accPick').innerHTML = BRANDS.map(b => `<div><b class="small">${esc(b.name)}</b><br>` +
+     b.accounts.map(a => `<label><input type="checkbox" value="${a.account_key}">${PL[a.platform]||a.platform}</label>`).join('') + '</div>').join('')
+     || '<span class="mute">Chưa có tài khoản. Khai báo trong config/accounts.yaml</span>';
+  $('#iAccount').innerHTML = '<option value="">Mọi tài khoản</option>' + Object.keys(ACC).map(k => `<option value="${k}">${esc(accLabel(k))}</option>`).join('');
+}
+
+// ---- tổng quan ----
+async function loadOverview(){
+  const d = await api('/api/overview');
+  const pw = d.posts_week, ib = d.inbox_7d;
+  const planned = Object.values(pw).reduce((a,b)=>a+b,0) - (pw.cancelled||0);
+  const handled = (ib.auto_replied||0)+(ib.replied||0)+(ib.ignored||0), totalIb = handled + (ib.escalated||0);
+  $('#kpis').innerHTML = [
+    ['Bài đã đăng / kế hoạch tuần', `${pw.published||0} / ${planned}`],
+    ['Comment & tin nhắn 7 ngày', totalIb],
+    ['Claude tự xử lý', totalIb ? Math.round(((ib.auto_replied||0)+(ib.ignored||0))/totalIb*100)+'%' : '—'],
+    ['Đang chờ người xử lý', d.escalated_open],
+  ].map(([l,v]) => `<div class="card kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('');
+  $('#escBadge').textContent = d.escalated_open; $('#escBadge').classList.toggle('hidden', !d.escalated_open);
+  $('#progress').innerHTML = d.by_account.length ? `<table><tr><th>Tài khoản</th><th>Đã đăng</th><th>Chờ</th><th>Lỗi</th><th style="width:30%"></th></tr>` +
+    d.by_account.map(r => { const tot = r.published + r.scheduled + r.failed; const pct = tot ? r.published/tot*100 : 0;
+      return `<tr><td>${esc(accLabel(r.account_key))}</td><td>${r.published}</td><td>${r.scheduled}</td><td>${r.failed}</td><td><div class="bar"><i style="width:${pct}%"></i></div></td></tr>`; }).join('') + '</table>'
+    : '<span class="mute">Tuần này chưa có bài nào.</span>';
+  $('#upcoming').innerHTML = d.upcoming.length ? '<table>' + d.upcoming.map(p => `<tr><td class="small" style="white-space:nowrap">${fmt(p.scheduled_at)}</td><td>${esc(p.caption.slice(0,70))}<br>${p.targets.map(t=>`<span class="chip">${esc(accLabel(t.account_key))}</span>`).join('')}</td></tr>`).join('') + '</table>'
+    : '<span class="mute">Không có bài sắp đăng.</span>';
+  const s = await api('/api/stats?days=30&metric=followers');
+  drawLines('chartFollowers', s);
+}
+
+function drawLines(id, rows){
+  const days = [...new Set(rows.map(r => r.day))].sort();
+  const keys = [...new Set(rows.map(r => r.account_key))];
+  const palette = ['#3a5bd9','#1f9d55','#c77700','#d64545','#7b4bd9','#0f8fa8','#a8326e','#5c6b2e'];
+  const datasets = keys.map((k,i) => ({label: accLabel(k), borderColor: palette[i%palette.length], backgroundColor: palette[i%palette.length], tension:.25, pointRadius:2,
+    data: days.map(d => (rows.find(r => r.account_key===k && r.day===d)||{}).value ?? null), spanGaps:true}));
+  charts[id]?.destroy();
+  charts[id] = new Chart(document.getElementById(id), {type:'line', data:{labels: days, datasets}, options:{plugins:{legend:{position:'bottom'}}, scales:{y:{beginAtZero:false}}}});
+}
+
+// ---- bài đăng ----
+async function loadPosts(){
+  const st = $('#pFilter').value;
+  const posts = await api('/api/posts' + (st ? `?status=${st}` : ''));
+  $('#postList').innerHTML = posts.length ? '<table>' + posts.map(p => `<tr><td>
+      <div class="row">${chip(p.status)}<span class="small mute">#${p.id} · ${fmt(p.scheduled_at)}</span></div>
+      <div class="msg" style="margin:4px 0">${esc(p.caption.slice(0,220))}${p.caption.length>220?'…':''}</div>
+      ${p.targets.map(t => `<span class="chip s-${t.status}" title="${esc(t.error||'')}">${esc(accLabel(t.account_key))}: ${ST[t.status]||t.status}</span>`).join('')}
+      ${p.targets.filter(t=>t.error).map(t => `<div class="small" style="color:var(--bad)">${esc(accLabel(t.account_key))}: ${esc(t.error)}</div>`).join('')}
+      <div class="row" style="margin-top:6px">
+        ${p.status==='draft'?`<button class="b" onclick="postAction(${p.id},'schedule')">Lên lịch</button>`:''}
+        ${['scheduled','draft'].includes(p.status)?`<button class="b" onclick="postAction(${p.id},'cancel')">Hủy</button>`:''}
+        ${['failed','partial'].includes(p.status)?`<button class="b" onclick="postAction(${p.id},'retry')">Đăng lại phần lỗi</button>`:''}
+        <button class="b" onclick="delPost(${p.id})">Xóa</button>
+      </div></td></tr>`).join('') + '</table>' : '<span class="mute">Chưa có bài.</span>';
+}
+async function postAction(id, action){ try { await api(`/api/posts/${id}`, {method:'PATCH', body: JSON.stringify({action})}); toast('Đã cập nhật'); loadPosts(); } catch(e){ toast(e.message); } }
+async function delPost(id){ if (!confirm('Xóa bài này khỏi lịch?')) return; await api(`/api/posts/${id}`, {method:'DELETE'}); loadPosts(); }
+
+async function submitPost(draft){
+  const keys = [...document.querySelectorAll('#accPick input:checked')].map(x => x.value);
+  const caption = $('#pCaption').value.trim();
+  if (!keys.length || !caption) return toast('Cần chọn tài khoản và nhập nội dung');
+  let media_path = null;
+  const f = $('#pFile').files[0];
+  try {
+    if (f) { const fd = new FormData(); fd.append('file', f); media_path = (await api('/api/media', {method:'POST', body: fd})).media_path; }
+    const when = $('#pWhen').value ? new Date($('#pWhen').value).toISOString() : null;
+    await api('/api/posts', {method:'POST', body: JSON.stringify({caption, account_keys: keys, title: $('#pTitle').value || null,
+      media_url: $('#pUrl').value || null, media_path, scheduled_at: when, draft})});
+    toast(draft ? 'Đã lưu nháp' : (when ? 'Đã lên lịch' : 'Sẽ đăng trong vòng 1 phút'));
+    ['#pCaption','#pTitle','#pUrl','#pWhen','#pFile'].forEach(s => $(s).value = '');
+    loadPosts();
+  } catch(e){ toast(e.message); }
+}
+$('#btnSchedule').onclick = () => submitPost(false);
+$('#btnDraft').onclick = () => submitPost(true);
+$('#pFilter').onchange = loadPosts;
+
+// ---- hộp thư ----
+async function loadInbox(){
+  const q = new URLSearchParams(); if ($('#iFilter').value) q.set('status', $('#iFilter').value); if ($('#iAccount').value) q.set('account_key', $('#iAccount').value);
+  const items = await api('/api/inbox?' + q);
+  $('#inboxList').innerHTML = items.length ? '<table><tr><th style="width:18%">Tài khoản</th><th>Khách</th><th style="width:42%">Trả lời</th></tr>' + items.map(it => `<tr>
+    <td><span class="chip">${esc(accLabel(it.account_key))}</span><br><span class="small mute">${it.kind==='comment'?'Comment':'Tin nhắn'} · ${fmt(it.created_at||it.fetched_at)}</span><br>${chip(it.status)}</td>
+    <td><b>${esc(it.author)}</b><div class="msg">${esc(it.text)}</div>${it.ai_reason?`<div class="small mute">Claude: ${esc(it.ai_reason)}</div>`:''}</td>
+    <td>${it.status==='escalated'||it.status==='new' ? `<textarea id="r${it.id}" style="min-height:70px">${esc(it.ai_reply||'')}</textarea>
+        <div class="row" style="margin-top:4px"><button class="b p" onclick="sendReply(${it.id})">Gửi</button><button class="b" onclick="ignoreItem(${it.id})">Bỏ qua</button></div>`
+      : `<div class="msg">${esc(it.final_reply||'')}</div>`}</td></tr>`).join('') + '</table>' : '<span class="mute">Không có mục nào.</span>';
+}
+async function sendReply(id){ const text = $('#r'+id).value.trim(); if (!text) return toast('Nội dung trống');
+  try { await api(`/api/inbox/${id}/reply`, {method:'POST', body: JSON.stringify({text})}); toast('Đã gửi'); loadInbox(); } catch(e){ toast(e.message); } }
+async function ignoreItem(id){ await api(`/api/inbox/${id}/ignore`, {method:'POST'}); loadInbox(); }
+$('#iFilter').onchange = loadInbox; $('#iAccount').onchange = loadInbox;
+
+// ---- báo cáo ----
+const MN = {followers:'Follower', reach:'Lượt tiếp cận', views_total:'Tổng lượt xem', likes_total:'Tổng lượt thích', media_count:'Số bài/video',
+            page_post_engagements:'Tương tác bài (FB)', page_views_total:'Lượt xem trang (FB)'};
+async function loadReport(){
+  const days = $('#rDays').value;
+  const r = await api('/api/report?days=' + days);
+  const metrics = [...new Set(r.metrics.map(m => m.metric))];
+  const cur = $('#rMetric').value || 'followers';
+  $('#rMetric').innerHTML = metrics.map(m => `<option value="${m}" ${m===cur?'selected':''}>${MN[m]||m}</option>`).join('');
+  const s = await api(`/api/stats?days=${days}&metric=${$('#rMetric').value || 'followers'}`);
+  drawLines('chartMetric', s);
+  const pub = Object.fromEntries(r.published.map(x => [x.account_key, x.n]));
+  const inter = {}; r.interactions.forEach(x => { inter[x.account_key] = (inter[x.account_key]||0) + x.n; });
+  const byAcc = {}; r.metrics.forEach(m => (byAcc[m.account_key] ??= {})[m.metric] = m);
+  $('#reportTable').innerHTML = '<table><tr><th>Tài khoản</th><th>Follower</th><th>Tăng</th><th>Chỉ số khác</th><th>Bài đã đăng</th><th>Comment/tin nhắn</th></tr>' +
+    Object.entries(byAcc).map(([k, m]) => `<tr><td>${esc(accLabel(k))}</td><td>${m.followers?.last ?? '—'}</td>
+      <td style="color:${(m.followers?.change||0)>=0?'var(--ok)':'var(--bad)'}">${m.followers ? (m.followers.change>=0?'+':'') + m.followers.change : '—'}</td>
+      <td class="small">${Object.values(m).filter(x => x.metric!=='followers').map(x => `${MN[x.metric]||x.metric}: ${x.last}`).join('<br>')}</td>
+      <td>${pub[k]||0}</td><td>${inter[k]||0}</td></tr>`).join('') + '</table>';
+}
+$('#rDays').onchange = loadReport; $('#rMetric').onchange = loadReport;
+
+// ---- nhật ký ----
+async function loadLogs(){
+  const l = await api('/api/logs?limit=300');
+  $('#logList').innerHTML = '<table>' + l.map(x => `<tr><td class="small mute" style="white-space:nowrap">${fmt(x.ts)}</td><td><span class="chip ${x.level==='ERROR'?'s-failed':''}">${x.level}</span></td><td class="msg">${esc(x.message)}</td></tr>`).join('') + '</table>';
+}
+
+async function refresh(){
+  try {
+    if (TAB==='overview') await loadOverview(); else if (TAB==='posts') await loadPosts(); else if (TAB==='inbox') await loadInbox();
+    else if (TAB==='report') await loadReport(); else await loadLogs();
+  } catch(e){ toast(e.message); }
+}
+loadBrands().then(refresh);
+setInterval(() => { if (TAB==='overview' || TAB==='logs') refresh(); }, 60000);
+</script>
+</body>
+</html>

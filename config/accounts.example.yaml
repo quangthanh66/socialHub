@@ -1,0 +1,34 @@
+# Đổi tên thành accounts.yaml. File này chứa token, KHÔNG gửi cho ai.
+# Mỗi brand = 1 thương hiệu/kênh (ví dụ cùng một thương hiệu nhưng tách kênh tiếng Việt, tiếng Anh...)
+# Chỉ khai báo nền tảng nào brand đó có.
+
+brands:
+  - id: demo
+    name: "Demo (xóa khi đã có tài khoản thật)"
+    language: vi
+    knowledge_file: knowledge/brand.md
+    accounts:
+      demo: {}
+
+  - id: mybrand_vi
+    name: "Thương hiệu A - Việt Nam"
+    language: vi
+    knowledge_file: knowledge/brand.md
+    accounts:
+      facebook:
+        page_id: "123456789"
+        page_token: "EAAG..."            # Page access token dài hạn
+      instagram:
+        ig_user_id: "178414..."          # Instagram Business account id
+        page_id: "123456789"             # Page Facebook liên kết với IG (để đọc tin nhắn IG)
+        page_token: "EAAG..."
+      youtube:
+        client_secret_file: config/youtube_client_secret.json
+        token_file: data/youtube_mybrand_vi.json
+        privacy: public                  # public | unlisted | private
+      tiktok:
+        client_key: "aw..."
+        client_secret: "..."
+        access_token: "act...."
+        refresh_token: "rft...."
+        privacy_level: PUBLIC_TO_EVERYONE

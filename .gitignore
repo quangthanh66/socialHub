@@ -1,0 +1,9 @@
+# Bí mật & dữ liệu chạy thật — KHÔNG đẩy lên GitHub
+.env
+config/accounts.yaml
+config/*client_secret*.json
+data/*
+!data/.gitkeep
+.venv/
+__pycache__/
+*.pyc
