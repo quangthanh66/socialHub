@@ -18,7 +18,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from . import auth, backup, claude_runner, jobs, vault
+from . import auth, backup, claude_runner, jobs, updater, vault
 from .auth import actor, check_brand, is_claude, require_manager, user
 from .config import (BASE_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, PORT, STALE_STATS_DAYS, get_brand, load_brands,
                      read_accounts_raw, slug, write_accounts_raw)
@@ -2187,6 +2187,38 @@ def sync_state(request: Request, brand_id: Optional[str] = None):
     need = query("SELECT r.id, r.parent_id, r.brand_id, r.requested_by FROM requests r WHERE r.status='need_info'" + sc, params)
     busy = one("SELECT COUNT(*) n FROM requests WHERE status IN ('pending','processing')")["n"]
     return {"stamp": stamp, "need_info": need, "busy": busy}
+
+
+# ---------- Cập nhật phần mềm từ GitHub ----------
+class UpdateIn(BaseModel):
+    sha: str
+
+
+@app.get("/api/update")
+def update_status(request: Request, check: bool = False):
+    require_manager(request)
+    st = updater.status()
+    if check:
+        try:
+            st["latest"] = updater.latest()
+        except Exception as e:
+            st["check_error"] = str(e)
+    return st
+
+
+@app.post("/api/update")
+def update_run(request: Request, body: UpdateIn):
+    require_manager(request)
+    if is_claude(request):
+        raise HTTPException(403, "Claude không được cập nhật phần mềm")
+    if updater.is_dev_checkout():
+        raise HTTPException(400, "Máy này là bản dev (có thư mục .git): dùng git pull, không dùng nút cập nhật.")
+    if not re.fullmatch(r"[0-9a-f]{40}", body.sha or ""):
+        raise HTTPException(400, "Mã phiên bản không hợp lệ")
+    if not updater.start(body.sha):
+        raise HTTPException(409, "Đang cập nhật rồi")
+    log("INFO", f"{actor(request)} bấm cập nhật lên bản {body.sha[:7]}")
+    return updater.status()
 
 
 @app.get("/api/health")

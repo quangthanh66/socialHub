@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SocialHub</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <script src="/static/chart.umd.js"></script>
 <style>
   :root { --bg:#f3f5fb; --card:#fff; --ink:#151a2d; --mute:#6b7390; --line:#e7eaf3; --acc:#5b5bf6; --acc2:#9b5cf6; --acc-soft:#efeffe;
@@ -14,7 +14,7 @@
           --sh:0 1px 2px rgba(20,26,60,.04), 0 6px 20px rgba(20,26,60,.06); --sh2:0 4px 10px rgba(20,26,60,.06), 0 14px 34px rgba(20,26,60,.10);
           --side:#171b38; --side2:#262b5e; --r:14px; }
   * { box-sizing:border-box; }
-  body { margin:0; font:14px/1.55 "Be Vietnam Pro",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); -webkit-font-smoothing:antialiased; }
+  body { margin:0; font:14px/1.55 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); -webkit-font-smoothing:antialiased; }
   a { color:var(--acc); }
   ::selection { background:#d9d9ff; }
 
@@ -234,12 +234,22 @@
   .keybtn .kd { width:7px; height:7px; border-radius:50%; background:var(--ok); }
   .keybtn .kd.no { background:#c3c8db; }
   @keyframes fi { from { opacity:0; transform:translateY(4px); } }
+
 </style>
+<!-- Giao diện mới: mỗi file một mảng (nạp sau, đè lên CSS gốc ở trên) -->
+<link rel="stylesheet" href="/static/ui-base.css">
+<link rel="stylesheet" href="/static/ui-shell.css">
+<link rel="stylesheet" href="/static/ui-cards.css">
+<link rel="stylesheet" href="/static/ui-data.css">
+<link rel="stylesheet" href="/static/ui-overlays.css">
+<link rel="stylesheet" href="/static/ui-themes.css">
+<script>try { var _t = localStorage.getItem("sh_theme"); if (_t && _t !== "reu") document.documentElement.dataset.theme = _t; } catch(e){}</script>
 </head>
 <body>
 <div class="login hidden" id="loginBox">
   <div class="card">
     <h3 id="lgTitle">Đăng nhập SocialHub</h3>
+    <p class="small mute lg-sub">Quản lý công việc marketing đa kênh</p>
     <div id="lgNameRow"><label>Tên</label><input id="lgName" autocomplete="username"></div>
     <label>Mật khẩu</label><input id="lgPass" type="password" autocomplete="current-password">
     <button class="b p" id="lgBtn" style="margin-top:14px;width:100%">Vào</button>
@@ -248,8 +258,9 @@
 </div>
 
 <header>
-  <h1><i></i><span>SocialHub</span></h1>
+  <h1><i></i><span>SocialHub<small>Quản lý marketing</small></span></h1>
   <div id="projects"></div><input type="file" id="pjFile" accept=".md,.markdown,.txt" hidden>
+  <button class="icobtn" id="themeBtn" title="Đổi tông màu giao diện" onclick="openTheme()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
   <div id="userBox"></div>
 </header>
 
@@ -307,7 +318,7 @@
       <div class="card"><h3>Nội dung sắp đăng</h3><div id="upcoming"></div></div>
       <div class="card"><h3>Chiến dịch & KPI</h3><div id="campProgress"></div></div>
     </div>
-    <div class="card" style="margin-top:16px"><h3>Follower theo kênh (30 ngày)</h3><canvas id="chartFollowers" height="90"></canvas></div>
+    <div class="card" style="margin-top:16px"><h3>Follower theo kênh (30 ngày)</h3><div class="chart-box"><canvas id="chartFollowers"></canvas></div></div>
   </section>
 
   <!-- YÊU CẦU -->
@@ -395,7 +406,7 @@
       <span></span>
     </div>
     <div id="anomalies"></div>
-    <div class="card"><canvas id="chartMetric" height="90"></canvas></div>
+    <div class="card"><h3>Diễn biến theo kênh</h3><div class="chart-box"><canvas id="chartMetric"></canvas></div></div>
     <div class="card" style="margin-top:16px"><h3>Chi tiết theo kênh <span class="small mute" id="repNote"></span></h3><div class="tw" id="reportTable"></div></div>
     <div class="card" style="margin-top:16px"><h3>Hiệu quả từng bài (30 ngày)</h3><div class="tw" id="postPerf"></div></div>
     <div class="grid g2" style="margin-top:16px">
@@ -473,7 +484,7 @@
     </div>
     <div class="card mgrOnly" style="margin-top:16px">
       <div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Dự án & kênh</h3>
-        <span style="display:flex;gap:6px"><a class="b sm auto" href="/static/du_an_mau.md" download="du_an_mau.md">Tải file mẫu</a>
+        <span class="auto" style="display:flex;gap:6px"><a class="b sm auto" href="/static/du_an_mau.md" download="du_an_mau.md">Tải file mẫu</a>
         <button class="b p sm auto" onclick="pickProjectFile()">📄 Import dự án (.md)</button></span></div>
       <p class="small mute" style="margin:6px 0 0">Thêm dự án bằng 1 file .md: dòng đầu <code># Tên dự án</code>, các dòng <code>- Facebook: link</code>, <code>- TikTok: @tên</code>… Import file cùng tên dự án = cập nhật.</p>
       <div class="tw" id="stProjects" style="margin-top:10px"></div>
@@ -490,7 +501,8 @@
       </div>
     </div>
     <div class="grid g2 mgrOnly" style="margin-top:16px;align-items:start">
-      <div class="card"><h3>Sao lưu</h3><div id="stBackups"></div></div>
+      <div><div class="card"><h3>Sao lưu</h3><div id="stBackups"></div></div>
+      <div class="card" style="margin-top:16px"><h3>Cập nhật phần mềm</h3><div id="stUpdate"><span class="mute small">Đang kiểm tra…</span></div></div></div>
       <div class="card"><h3>Kết nối Claude Desktop / Claude Code</h3><div id="stToken"></div></div>
     </div>
     <div class="card" style="margin-top:16px"><h3>Thùng rác (tự xóa hẳn sau 30 ngày)</h3><div class="tw" id="stTrash"></div></div>
@@ -500,14 +512,20 @@
 </div>
 
 <div class="shade hidden" id="shade" onclick="closeDrawer()"></div>
-<div class="drawer hidden" id="drawer"><div class="dh"><b id="dTitle"></b><button class="b sm" onclick="closeDrawer()">Đóng ✕</button></div><div class="db" id="dBody"></div></div>
+<div class="drawer hidden" id="drawer"><div class="dh"><b id="dTitle"></b><button class="b sm dclose" onclick="closeDrawer()" title="Đóng" aria-label="Đóng">✕</button></div><div class="db" id="dBody"></div></div>
 <div class="shade top hidden" id="mShade" onclick="closeModal()"></div>
 <div class="modal hidden" id="modal"><div class="mh"><span id="mIcon"></span><b id="mTitle"></b><button class="b sm" onclick="closeModal()">✕</button></div><div class="mb" id="mBody"></div></div>
+<button class="theme-fab" title="Tuỳ chỉnh giao diện" onclick="openTheme()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+<div class="theme-shade hidden" id="themeShade" onclick="closeTheme()"></div>
+<div class="theme-panel" id="themePanel">
+  <div class="tph"><b>Tuỳ chỉnh giao diện</b><button onclick="closeTheme()" title="Đóng">✕</button></div>
+  <div class="tpb"><h5>Tông màu nền</h5><p>Chỉ đổi trên máy bạn, không ảnh hưởng người khác.</p><div class="theme-grid" id="themeGrid"></div></div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script>
 const $ = s => document.querySelector(s);
-if (window.Chart) { Chart.defaults.font.family = '"Be Vietnam Pro", system-ui, sans-serif'; Chart.defaults.color = '#6b7390'; }
+if (window.Chart) { Chart.defaults.font.family = '"Inter", system-ui, sans-serif'; Chart.defaults.font.size = 12; Chart.defaults.color = 'rgba(255,255,255,.62)'; Chart.defaults.borderColor = 'rgba(255,255,255,.08)'; Chart.defaults.maintainAspectRatio = false; Chart.defaults.locale = 'vi-VN'; }
 const esc = s => (s ?? '').toString().replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2,'0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -528,6 +546,30 @@ const MN = {followers:'Follower', reach:'Lượt tiếp cận', views:'Lượt x
 const chip = (s, map, cls) => `<span class="chip s-${cls||s}">${esc((map||{})[s] ?? s)}</span>`;
 let BRANDS = [], ACC = {}, ALLACC = {}, CAMPS = [], MEMBERS = [], ALLMEMBERS = [], charts = {};
 let ME = null, LOGIN = false, ROLE = 'manager', GATE = false, GATE_ON = false;
+// ---------------- tông màu nền (lưu ở trình duyệt) ----------------
+const THEMES = [
+  {id:'reu', name:'Xanh rêu', sw:'linear-gradient(135deg,#4e7624,#1d4128 45%,#0e2b2a)'},
+  {id:'navy', name:'Xanh navy', sw:'linear-gradient(135deg,#5a5ec4,#24286c 45%,#13153e)'},
+  {id:'den', name:'Đen', sw:'linear-gradient(135deg,#2a2a2e,#111113 50%,#09090b)'},
+  {id:'tim', name:'Tím', sw:'linear-gradient(135deg,#9650d2,#3d1d66 45%,#1a0d2e)'},
+  {id:'bien', name:'Xanh biển', sw:'linear-gradient(135deg,#2882d2,#124370 45%,#071a2e)'},
+  {id:'ngoc', name:'Xanh ngọc', sw:'linear-gradient(135deg,#1eaaa0,#105352 45%,#062224)'},
+  {id:'hoanghon', name:'Hoàng hôn', sw:'linear-gradient(135deg,#d66846,#5e2238 45%,#220d1f)'},
+  {id:'hong', name:'Hồng đêm', sw:'linear-gradient(135deg,#e65aaa,#66214f 45%,#260b21)'},
+  {id:'nau', name:'Nâu cà phê', sw:'linear-gradient(135deg,#b07840,#4c321d 45%,#1c130c)'},
+];
+const curTheme = () => document.documentElement.dataset.theme || 'reu';
+function renderThemes(){
+  document.getElementById('themeGrid').innerHTML = THEMES.map(x => `<button class="theme-sw ${x.id === curTheme() ? 'on' : ''}" onclick="setTheme('${x.id}')"><i style="background:${x.sw}"></i><span>${x.name}</span></button>`).join('');
+}
+function setTheme(id){
+  if (id === 'reu') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = id;
+  try { localStorage.setItem('sh_theme', id); } catch(e){}
+  renderThemes();
+}
+function openTheme(){ renderThemes(); document.getElementById('themePanel').classList.add('on'); document.getElementById('themeShade').classList.remove('hidden'); }
+function closeTheme(){ document.getElementById('themePanel').classList.remove('on'); document.getElementById('themeShade').classList.add('hidden'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTheme(); });
 const ls = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
 let BRAND = ls.get('sh_brand') || '';
 let VIEW_ALL = false;
@@ -541,10 +583,10 @@ function accLabel(k){ const a = ALLACC[k]; if (!a) return k || '';
 const accShort = k => { const a = ALLACC[k]; return a ? (PL[a.platform] || a.platform) : (k || ''); };
 const dot = k => { const a = ALLACC[k]; return a ? `<i class="dot p-${a.platform}">${(PL[a.platform]||'?')[0]}</i>` : ''; };
 const pf = k => ALLACC[k] ? 'pf-' + ALLACC[k].platform : '';
-const PCOL = ['#5b5bf6','#ec4899','#12b886','#f59f00','#0ea5e9','#9b5cf6','#ef4444','#14b8a6'];
+const PCOL = ['#a5b4fc','#f9a8d4','#6ee7b7','#fcd34d','#7dd3fc','#c4b5fd','#fca5a5','#5eead4']; // tông dịu, đọc được trên nền xanh tối
 const projColor = id => PCOL[Math.max(0, BRANDS.findIndex(b => b.id === id)) % PCOL.length];
 const AVC = ['#5b5bf6','#ec4899','#12b886','#f59f00','#0ea5e9','#9b5cf6','#ef4444','#14b8a6','#f97316','#6366f1'];
-function av(name){ if (!name) return '<span class="av" style="background:#c3c8db" title="Chưa giao">?</span>';
+function av(name){ if (!name) return '<span class="av" style="background:rgba(255,255,255,.22)" title="Chưa giao">?</span>';
   let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return `<span class="av" style="background:${AVC[h % AVC.length]}" title="${esc(name)}">${esc(name.trim()[0].toUpperCase())}</span>`; }
 const IC = {
@@ -669,13 +711,23 @@ async function selectProject(id){
 function drawLines(id, rows){
   const days = [...new Set(rows.map(r => r.day))].sort();
   const keys = [...new Set(rows.map(r => r.account_key))];
-  const PC = {facebook:'#1877f2', instagram:'#e3428f', youtube:'#f03e3e', tiktok:'#20c4cb'};
-  const palette = ['#3a5bd9','#1f9d55','#c77700','#d64545','#7b4bd9','#0f8fa8'];
-  const datasets = keys.map((k,i) => { const c = PC[ALLACC[k]?.platform] || palette[i%palette.length]; return {label: accShort(k), borderColor: c, backgroundColor: c + '1a', fill: true, borderWidth: 2.5, tension:.35, pointRadius:0, pointHoverRadius:5,
+  // đơn sắc: các mức trắng, vùng dưới đường tô trắng mờ dần
+  const palette = ['rgba(255,255,255,.95)','rgba(255,255,255,.8)','rgba(255,255,255,.62)','rgba(255,255,255,.35)','rgba(255,255,255,.35)'];
+  const dashes = [[], [6,4], [2,3], [], [8,3,2,3]];
+  const datasets = keys.map((k,i) => { const c = palette[i%palette.length]; return {label: accShort(k), borderColor: c, backgroundColor: c, fill: true, borderWidth: i ? 1.75 : 2, borderDash: dashes[i%dashes.length], order: i,
+    tension:.4, cubicInterpolationMode:'monotone', pointRadius:0, pointHoverRadius:4, pointHoverBackgroundColor:'#fff', pointHoverBorderColor:'rgba(0,0,0,.25)',
     data: days.map(d => (rows.find(r => r.account_key===k && r.day===d)||{}).value ?? null), spanGaps:true}; });
+  // vùng tô: gradient dọc (dataset đầu đậm hơn); tô qua plugin filler bằng màu riêng
+  // chỉ tô vùng cho dataset đầu, các đường sau phân biệt bằng kiểu nét
+  datasets.forEach((ds,i) => { ds.fill = i ? false : {target:'origin', above: ctx => { const a = ctx.chart.chartArea; if (!a) return 'rgba(255,255,255,.06)';
+    const vals = ds.data.filter(v => v != null), sy = ctx.chart.scales.y; const top = vals.length && sy ? Math.min(a.bottom - 1, Math.max(a.top, sy.getPixelForValue(Math.max(...vals)))) : a.top;
+    const g = ctx.chart.ctx.createLinearGradient(0, top, 0, a.bottom); g.addColorStop(0, 'rgba(255,255,255,.26)'); g.addColorStop(1, 'rgba(255,255,255,.02)'); return g; }}; });
   charts[id]?.destroy();
-  charts[id] = new Chart(document.getElementById(id), {type:'line', data:{labels: days.map(fmtDay), datasets}, options:{interaction:{mode:'index', intersect:false}, plugins:{legend:{position:'bottom', labels:{usePointStyle:true, pointStyle:'circle', padding:18}}, tooltip:{backgroundColor:'#1c2045', padding:10, cornerRadius:8}},
-    scales:{y:{beginAtZero:false, grid:{color:'#eef0f6'}, border:{display:false}}, x:{grid:{display:false}, border:{display:false}}}}});
+  charts[id] = new Chart(document.getElementById(id), {type:'line', data:{labels: days.map(fmtDay), datasets}, options:{maintainAspectRatio:false, interaction:{mode:'index', intersect:false}, layout:{padding:{top:8}},
+    plugins:{legend:{display: datasets.length > 1, position:'bottom', align:'center', labels:{usePointStyle:true, pointStyle:'line', pointStyleWidth:24, boxWidth:24, boxHeight:8, padding:16, color:'rgba(255,255,255,.85)'}},
+      tooltip:{backgroundColor:'rgba(10,20,18,.88)', borderColor:'rgba(255,255,255,.15)', borderWidth:1, padding:10, cornerRadius:10, titleColor:'#fafafa', bodyColor:'rgba(255,255,255,.8)', titleFont:{weight:'600'}, usePointStyle:true, boxWidth:8, boxHeight:8, boxPadding:4}},
+    scales:{y:{beginAtZero:false, grid:{color:'rgba(255,255,255,.08)', drawTicks:false}, border:{display:false}, ticks:{padding:10, maxTicksLimit:5, callback: v => num(v)}},
+      x:{grid:{display:false}, border:{display:false}, ticks:{padding:8, maxRotation:0, autoSkip:true, maxTicksLimit:8}}}}});
 }
 function kpiBars(c){ return (c.kpi_progress||[]).map(k => `<div class="small" style="margin-top:6px">${esc(k.label)}: <b>${num(k.actual)}</b> / ${num(k.target)}
   ${k.behind?chip('warn',{warn:'Đang chậm'}):''}<div class="bar"><i class="${k.behind?'behind':''}" style="width:${Math.min(100,k.pct*100)}%"></i>${k.pace!=null?`<b style="left:${k.pace*100}%" title="Mốc theo thời gian"></b>`:''}</div></div>`).join(''); }
@@ -684,7 +736,7 @@ function kpiBars(c){ return (c.kpi_progress||[]).map(k => `<div class="small" st
 async function loadMy(){
   if (!ME) { $('#myAlert').innerHTML = '<div class="alert">Chọn "Tôi là…" ở góc phải để xem việc của bạn.</div>'; ['#myTasks','#myContents','#myReqs','#myReview'].forEach(s => $(s).innerHTML=''); return; }
   const mine = NEED.filter(n => n.requested_by === ME);
-  $('#myAlert').innerHTML = mine.length ? `<div class="alert" style="border-left-color:#e3428f;background:#fff0f6;border-color:#f9cfe0;color:#7a1748">❓ Claude cần bạn bổ sung thông tin cho ${mine.length} yêu cầu: ${mine.map(n => `<a href="#" onclick="selectProject('${n.brand_id}').then(()=>showTab('requests'));return false">#${n.parent_id||n.id} (${esc(bname(n.brand_id))})</a>`).join(', ')}</div>` : '';
+  $('#myAlert').innerHTML = mine.length ? `<div class="alert need">❓ Claude cần bạn bổ sung thông tin cho ${mine.length} yêu cầu: ${mine.map(n => `<a href="#" onclick="selectProject('${n.brand_id}').then(()=>showTab('requests'));return false">#${n.parent_id||n.id} (${esc(bname(n.brand_id))})</a>`).join(', ')}</div>` : '';
   const d = await api('/api/my?name=' + encodeURIComponent(ME));
   $('#myReviewCard').classList.toggle('hidden', !isMgr());
   $('#myReview').innerHTML = d.to_review.length ? d.to_review.map(x => contentLine(x, true)).join('') : '<span class="mute small">Không có bài chờ duyệt.</span>';
@@ -700,9 +752,9 @@ async function loadMy(){
 }
 function taskLine(t, showBrand){ const late = t.status!=='done' && t.due_date && t.due_date < TODAY;
   return `<div class="item ${late?'late':''}" onclick="openTask(${t.id})"><div class="t">${esc(t.title)}</div>
-    <div class="meta">${av(t.assignee)}<span>${esc(t.assignee||'chưa giao')}</span><span>· ${t.due_date?'hạn '+fmtDay(t.due_date):'chưa có hạn'}</span>${showBrand?`<span class="chip" style="background:${projColor(t.brand_id)}1f;color:${projColor(t.brand_id)}">${esc(bname(t.brand_id))}</span>`:''}</div>
+    <div class="meta">${av(t.assignee)}<span>${esc(t.assignee||'chưa giao')}</span><span>· ${t.due_date?'hạn '+fmtDay(t.due_date):'chưa có hạn'}</span>${showBrand?`<span class="chip" style="background:${projColor(t.brand_id)}24;color:${projColor(t.brand_id)};border-color:${projColor(t.brand_id)}66">${esc(bname(t.brand_id))}</span>`:''}</div>
     <div>${chip(t.status, TS)}${t.priority==='high'?chip('high', PR):''}${t.content_title?`<span class="chip">Bài: ${esc(t.content_title)}</span>`:''}</div></div>`; }
-function contentLine(x, showBrand){ return `<div class="item ${pf(x.account_key)}" onclick="openContent(${x.id})"><div class="meta">${dot(x.account_key)}<span>${x.planned_at?fmtDay(x.planned_at)+' · '+x.planned_at.slice(11,16):'chưa xếp lịch'}</span>${x.assignee?av(x.assignee):''}${showBrand?`<span class="chip" style="background:${projColor(x.brand_id)}1f;color:${projColor(x.brand_id)}">${esc(bname(x.brand_id))}</span>`:''}</div>
+function contentLine(x, showBrand){ return `<div class="item ${pf(x.account_key)}" onclick="openContent(${x.id})"><div class="meta">${dot(x.account_key)}<span>${x.planned_at?fmtDay(x.planned_at)+' · '+x.planned_at.slice(11,16):'chưa xếp lịch'}</span>${x.assignee?av(x.assignee):''}${showBrand?`<span class="chip" style="background:${projColor(x.brand_id)}24;color:${projColor(x.brand_id)};border-color:${projColor(x.brand_id)}66">${esc(bname(x.brand_id))}</span>`:''}</div>
     <div class="t">${esc(x.title)}</div>${chip(x.status, XS)}${(x.warnings||[]).length?chip('warn',{warn:'⚠ '+x.warnings.length}):''}</div>`; }
 
 // ---------------- tất cả dự án ----------------
@@ -732,7 +784,7 @@ async function loadOverview(){
   if (d.need_post_stats.length) al.push(`<div class="alert">${d.need_post_stats.length} bài đã đăng chưa có số liệu: ${d.need_post_stats.slice(0,4).map(x => `<a href="#" onclick="openContent(${x.id});return false">${esc(x.title)}</a>`).join(', ')}${d.need_post_stats.length>4?'…':''}</div>`);
   if (d.facts_alert.length) al.push(`<div class="alert">Thông tin đã chốt sắp/đã hết hạn: ${d.facts_alert.map(f => `<b>${esc(f.label)}</b> (${fmtDay(f.valid_to)})`).join(', ')}. Kiểm tra bài đang dùng thông tin này.</div>`);
   const nb = NEED.filter(n => n.brand_id === BRAND);
-  if (nb.length) al.unshift(`<div class="alert" style="border-left-color:#e3428f;background:#fff0f6;border-color:#f9cfe0;color:#7a1748">❓ Claude đang chờ bổ sung thông tin cho ${nb.length} yêu cầu (${[...new Set(nb.map(n => n.requested_by||'?'))].map(esc).join(', ')}). <a href="#requests" onclick="showTab('requests');return false">Trả lời ngay</a></div>`);
+  if (nb.length) al.unshift(`<div class="alert need">❓ Claude đang chờ bổ sung thông tin cho ${nb.length} yêu cầu (${[...new Set(nb.map(n => n.requested_by||'?'))].map(esc).join(', ')}). <a href="#requests" onclick="showTab('requests');return false">Trả lời ngay</a></div>`);
   $('#ovAlerts').innerHTML = al.join('');
   const due = [...d.overdue.map(t => ({...t, late:true})), ...d.due_soon];
   $('#dueList').innerHTML = due.length ? due.map(t => taskLine(t)).join('') : '<span class="mute">Không có việc gấp.</span>';
@@ -1154,7 +1206,7 @@ async function loadSettings(){
   $('#logList').innerHTML = logs.length ? '<table>' + logs.map(x => `<tr><td class="small mute" style="white-space:nowrap">${fmtTs(x.ts)}</td><td>${chip(x.level)}</td><td class="pre small">${esc(x.message)}</td></tr>`).join('') + '</table>' : '<span class="mute">Chưa có.</span>';
   if (!isMgr()) return;
   const [mem, bk, tk, pj] = await Promise.all([api('/api/members?include_inactive=true'), api('/api/backups'), api('/api/settings/token'), api('/api/projects')]);
-  PROJCFG = pj;
+  PROJCFG = pj; loadUpdate(true);
   $('#stProjects').innerHTML = pj.length ? '<table><tr><th>Dự án</th><th>Kênh</th><th></th></tr>' + pj.map(p => `<tr>
       <td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${projColor(p.id)}"></span> <b>${esc(p.name)}</b></td>
       <td>${p.channels.map(c => `<span class="chip" title="${esc(c.handle||'')}">${esc(PL[c.platform]||c.platform)}${c.handle?': '+esc(c.handle.length>28?c.handle.slice(0,28)+'…':c.handle):''}${c.demo?' (giả)':''}</span>`).join(' ') || '<span class="mute small">chưa có kênh</span>'}</td>
@@ -1248,6 +1300,43 @@ async function hideProject(id){
   const p = PROJCFG.find(x => x.id === id);
   if (!confirm(`Ẩn dự án "${p.name}"?\n\nViệc, bài, số liệu vẫn được giữ. Thêm lại dự án cùng tên là hiện lại.`)) return;
   try { await api(`/api/projects/${id}`, {method: 'DELETE'}); toast('Đã ẩn dự án'); await loadMeta(); loadSettings(); } catch(e){ toast(e.message); }
+}
+// ---------------- cập nhật phần mềm từ GitHub ----------------
+let UPD_TIMER = null;
+async function loadUpdate(check){
+  const el = $('#stUpdate'); if (!el) return;
+  let s; try { s = await api('/api/update' + (check ? '?check=1' : '')); } catch(e){ el.innerHTML = `<span class="mute small">${esc(e.message)}</span>`; return; }
+  const short = x => x ? x.slice(0, 7) : 'chưa rõ';
+  const cur = s.current, lt = s.latest;
+  const newer = lt && lt.sha !== cur;
+  let html = `<p class="small mute" style="margin-top:0">Lấy bản mới nhất từ GitHub (<code>${esc(s.repo)}</code>, nhánh <code>${esc(s.branch)}</code>). Dữ liệu, mật khẩu, danh sách dự án, thông tin dự án đều giữ nguyên; tool tự sao lưu trước khi cập nhật.</p>
+    <div>Bản đang chạy: <b>${short(cur)}</b></div>`;
+  if (lt) html += `<div style="margin-top:4px">Bản mới nhất: <b>${short(lt.sha)}</b> · ${esc(lt.message)} <span class="mute small">(${fmtTs(lt.date)} · ${esc(lt.author)})</span></div>`;
+  if (s.check_error) html += `<div class="alert bad" style="margin-top:10px">${esc(s.check_error)}</div>`;
+  if (s.error) html += `<div class="alert bad" style="margin-top:10px">Lần cập nhật trước lỗi: ${esc(s.error)}</div>`;
+  if (s.running || s.step) html += `<div class="alert info" style="margin-top:10px">${s.running ? '<span class="spin"></span>' : ''}${esc(s.step)}</div>`;
+  if (s.dev) html += `<p class="small mute">Máy này là bản dev (có git): sửa code rồi <code>git push</code>; máy chủ bấm Cập nhật để lấy về.</p>`;
+  else if (!s.supervised) html += `<p class="small mute">Tool đang không chạy bằng start.bat: cập nhật xong phải tự tắt và mở lại.</p>`;
+  html += `<div style="display:flex;gap:8px;margin-top:12px"><button class="b" onclick="loadUpdate(true)">Kiểm tra bản mới</button>
+    ${newer && !s.dev && !s.running ? `<button class="b p" onclick="runUpdate('${lt.sha}')">Cập nhật ngay</button>` : ''}
+    ${lt && !newer ? '<span class="small" style="align-self:center">✓ Đang dùng bản mới nhất</span>' : ''}</div>`;
+  el.innerHTML = html;
+  if (s.running) { clearTimeout(UPD_TIMER); UPD_TIMER = setTimeout(pollUpdate, 2000); }
+}
+async function runUpdate(sha){
+  if (!confirm('Cập nhật lên bản mới?\n\nTool sẽ tự sao lưu, cập nhật rồi khởi động lại (mất khoảng 1 phút, mọi người tải lại trang sau đó).')) return;
+  try { await api('/api/update', J('POST', {sha})); toast('Đang cập nhật…'); loadUpdate(false); } catch(e){ toast(e.message); }
+}
+async function pollUpdate(){
+  try {
+    const s = await api('/api/update');
+    if (s.running) { loadUpdate(false); return; }
+    loadUpdate(true);
+  } catch(e){   // máy chủ đang khởi động lại: chờ rồi tải lại trang
+    $('#stUpdate').innerHTML = '<div class="alert info"><span class="spin"></span>Đang khởi động lại bản mới…</div>';
+    const wait = async () => { try { const r = await fetch('/api/me'); if (r.ok) { location.reload(); return; } } catch(_){} setTimeout(wait, 2000); };
+    setTimeout(wait, 3000);
+  }
 }
 async function updMember(id, body){ try { await api(`/api/members/${id}`, J('PATCH', body)); toast('Đã lưu'); await loadMeta(); loadSettings(); } catch(e){ toast(e.message); loadSettings(); } }
 async function setPw(id){ const pw = prompt('Mật khẩu mới (tối thiểu 6 ký tự):'); if (!pw) return; await updMember(id, {password: pw});

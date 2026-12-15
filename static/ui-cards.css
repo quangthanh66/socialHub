@@ -1,0 +1,201 @@
+/* ui-cards.css — Thẻ & số liệu (card, KPI, thanh tiến độ, khu biểu đồ)
+   Kiểu kính trong suốt trên nền gradient xanh: nền thẻ trắng 5%, viền trắng mảnh,
+   bo góc 14px, gần như không bóng, chữ trắng; số liệu đậm vừa (600). */
+
+:root {
+  /* trỏ về token chung của ui-base.css (giá trị sau dấu phẩy là dự phòng) */
+  --cd-bg: var(--glass, rgba(255,255,255,.05));   /* nền thẻ kính */
+  --cd-bg-hover: rgba(255,255,255,.07);
+  --cd-line: var(--line, rgba(255,255,255,.15));  /* viền thẻ */
+  --cd-line-soft: rgba(255,255,255,.10);
+  --cd-ink: var(--ink, #fafafa);                  /* chữ chính */
+  --cd-mute: var(--mute, rgba(255,255,255,.64));  /* chữ phụ (~#aeaeae trên nền tối) */
+  --cd-r: var(--r, 14px);                         /* bo góc thẻ */
+  --cd-r-sm: 12px;                          /* bo góc ô icon */
+  --cd-pad: var(--pad, 24px);                     /* đệm trong thẻ (base tự giảm 20/16px) */
+  --cd-gap: var(--gap, 24px);                     /* khoảng cách lưới (base tự giảm 20/16px) */
+  --cd-shadow: var(--sh, none);                   /* mẫu: thẻ không đổ bóng */
+  --cd-blur: blur(6px);
+  --cd-track: rgba(255,255,255,.12);        /* nền thanh tiến độ */
+  --cd-fill: #fafafa;                       /* phần đã chạy */
+  --cd-fill-warn: #fde68a;                  /* đang chậm: vàng nhạt */
+  --cd-title: 18px;
+}
+
+/* ---------- lưới ---------- */
+.grid { gap: var(--cd-gap); }
+/* các khối xếp dọc đang dùng margin-top:16px inline -> đồng bộ với khoảng cách lưới */
+main section .card[style*="margin-top:16px"],
+main section .grid[style*="margin-top:16px"] { margin-top: var(--cd-gap) !important; }
+#kpis { margin-bottom: 0; }
+
+/* ---------- thẻ ---------- */
+main .card,
+.card {
+  background: var(--cd-bg);
+  border: 1px solid var(--cd-line);
+  border-radius: var(--cd-r);
+  padding: var(--cd-pad);
+  box-shadow: var(--cd-shadow);
+  color: var(--cd-ink);
+  -webkit-backdrop-filter: var(--cd-blur);
+  backdrop-filter: var(--cd-blur);
+}
+
+/* tiêu đề thẻ: chữ trắng, đậm vừa, bỏ vạch màu bên trái */
+.card h3 {
+  margin: 0 0 18px;
+  font-size: var(--cd-title);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -.01em;
+  color: var(--cd-ink);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.card > h3::before { display: none; }
+/* thẻ chưa có nội dung: bỏ khoảng trống thừa dưới tiêu đề */
+.card > h3:last-child, .card > h3:has(+ :empty:last-child) { margin-bottom: 0; }
+/* chữ phụ nằm trong tiêu đề (vd "Chi tiết theo kênh <span class=small mute>") */
+.card h3 .small, .card h3 .mute, .card h3 small {
+  font-size: 13px; font-weight: 400; color: var(--cd-mute); letter-spacing: 0;
+}
+/* dòng phụ dưới tiêu đề: <h3>…</h3><p class="sub">…</p> */
+.card h3 + .sub, .card .sub {
+  margin: -14px 0 18px; font-size: 14px; color: var(--cd-mute); font-weight: 400; line-height: 1.45;
+}
+/* tiêu đề + dòng phụ gói chung: <div class="ch"><h3>…</h3><div class="sub">…</div></div> */
+.card .ch { margin-bottom: 18px; }
+.card .ch h3 { margin: 0 0 4px; }
+.card .ch .sub { margin: 0; }
+
+/* chữ mờ trong thẻ dùng cùng tông */
+.card .mute { color: var(--cd-mute); }
+
+/* ---------- thẻ KPI ---------- */
+/* bố cục giống thẻ thống kê mẫu: nhãn mờ ở trên, số lớn ở dưới, ô icon viền mờ bên phải */
+.card.kpi {
+  --k1: #fafafa; --k2: #fafafa;
+  display: flex; align-items: flex-start; gap: 16px;
+  min-height: 116px;
+  background: var(--cd-bg);
+  border: 1px solid var(--cd-line);
+  color: var(--cd-ink);
+  box-shadow: var(--cd-shadow);
+  overflow: hidden;
+  transition: background .15s, border-color .15s;
+}
+.card.kpi:hover { background: var(--cd-bg-hover); border-color: rgba(255,255,255,.22); }
+.card.kpi::before, .card.kpi::after { display: none; }
+.card.kpi > div:last-child {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 6px;
+}
+.card.kpi .ki {
+  order: 2; margin-left: auto;
+  width: 44px; height: 44px; border-radius: var(--cd-r-sm);
+  background: rgba(255,255,255,.06);
+  border: 1px solid var(--cd-line-soft);
+  color: var(--kc, var(--cd-ink));
+}
+.card.kpi .ki svg { width: 22px; height: 22px; stroke-width: 1.75; }
+.card.kpi .v {
+  font-size: 30px; font-weight: 600; line-height: 1.15; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; color: var(--cd-ink);
+}
+.card.kpi .l { font-size: 15px; line-height: 1.35; color: var(--cd-mute); opacity: 1; font-weight: 400; }
+
+/* biến thể màu: chỉ còn chút sắc ở nét icon (pastel) để phân biệt, thẻ vẫn trong suốt */
+.k-blue   { --kc: #c7d7ff; }
+.k-red    { --kc: #fecaca; }
+.k-green  { --kc: #bbf7d0; }
+.k-amber  { --kc: #fde68a; }
+.k-violet { --kc: #e9d5ff; }
+.k-cyan   { --kc: #bae6fd; }
+.k-pink   { --kc: #fbcfe8; }
+/* việc quá hạn > 0: viền thẻ hơi đỏ để gây chú ý */
+.card.kpi.k-red:not(.zero) { border-color: rgba(254,202,202,.35); }
+/* số bằng 0: mờ đi, icon trắng */
+.card.kpi.zero { filter: none; opacity: .62; --kc: var(--cd-ink); }
+
+/* KPI dạng dòng chữ (không phải thẻ), vd chi phí Claude ở Cài đặt */
+.kpi:not(.card) {
+  display: flex; align-items: baseline; gap: 8px; margin: 2px 0 10px;
+  background: none; border: 0; box-shadow: none; color: var(--cd-ink); overflow: visible;
+}
+.kpi:not(.card)::before, .kpi:not(.card)::after { display: none; }
+.kpi:not(.card) .v { font-size: 30px; font-weight: 600; letter-spacing: -.02em; }
+.kpi:not(.card) .l { font-size: 14px; color: var(--cd-mute); opacity: 1; }
+
+/* ---------- thanh tiến độ ---------- */
+.bar {
+  height: 8px; border-radius: 99px;
+  background: var(--cd-track);
+}
+.bar i {
+  border-radius: 99px;
+  background: var(--cd-fill);
+  transition: width .4s ease;
+}
+.bar i.behind { background: var(--cd-fill-warn); }
+/* mốc theo thời gian */
+.bar b {
+  top: -4px; width: 2px; height: 16px; border-radius: 2px;
+  background: var(--cd-ink); opacity: .75;
+  box-shadow: 0 0 0 2px rgba(0,0,0,.12);
+}
+/* khối chiến dịch & KPI: nhãn + số */
+#campProgress b, #campList b { font-weight: 600; }
+#campProgress .small, #campList .small { color: var(--cd-mute); }
+#campProgress .small b, #campList .small b { color: var(--cd-ink); }
+#campProgress .bar, #campList .bar { margin-top: 8px; }
+/* mỗi chiến dịch là một khối, ngăn cách bằng đường mảnh; các dòng KPI thưa hơn */
+#campProgress > div { margin-bottom: 0 !important; }
+#campProgress > div + div { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--cd-line-soft); }
+#campProgress .small[style*="margin-top:6px"], #campList .small[style*="margin-top:6px"] { margin-top: 14px !important; }
+
+/* ---------- khu vực biểu đồ ---------- */
+.card canvas { display: block; max-width: 100%; }
+#chartFollowers, #chartMetric { margin-top: 4px; }
+/* khung bọc biểu đồ (nếu thêm): <div class="chart-box"><canvas></div> */
+.chart-box { position: relative; height: 300px; }
+.chart-box canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; }
+
+@media (max-width: 900px) {
+  :root { --cd-title: 16.5px; }
+  .chart-box { height: 240px; }
+  .card.kpi .v { font-size: 26px; }
+}
+
+/* ---------- sửa lỗi QA ---------- */
+/* KPI: nhãn trên, số dồn xuống đáy -> các số thẳng hàng giữa các thẻ */
+.card.kpi { align-items: stretch; }
+.card.kpi .ki { align-self: flex-start; }
+.card.kpi > div:last-child { justify-content: space-between; }
+.card.kpi .l { font-size: 16px; }
+.card.kpi .v { font-size: 28px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
+/* số bằng 0: chỉ làm mờ con số, giữ nhãn/viền/nền */
+.card.kpi.zero { opacity: 1; --kc: var(--cd-ink); }
+.card.kpi.zero .v { color: var(--cd-mute); }
+/* màn hình vừa: 4 thẻ KPI quá hẹp -> 2 cột */
+@media (max-width: 1200px) {
+  #kpis, #pjKpis { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+/* điện thoại: ô icon nhỏ lại để nhãn không gãy từng chữ */
+@media (max-width: 560px) {
+  .card.kpi { padding: 14px; gap: 10px; min-height: 0; }
+  .card.kpi .ki { width: 32px; height: 32px; border-radius: 9px; }
+  .card.kpi .ki svg { width: 17px; height: 17px; }
+  .card.kpi .l { font-size: 13px; }
+  .card.kpi .v { font-size: 22px; }
+}
+@media (max-width: 380px) {
+  #kpis, #pjKpis { grid-template-columns: minmax(0,1fr); }
+}
+/* Tổng quan: thẻ cùng hàng không kéo giãn thành khối trống lớn */
+#tab-overview > .grid.g2 { align-items: start; }
+/* Việc của tôi khi chưa chọn người: thẻ trống đọc ra là đang chờ */
+#tab-my .card:has(> div:empty) { opacity: .7; }
+#tab-my .card:has(> div:empty) h3 { margin-bottom: 0; }
+/* Cài đặt: thẻ cùng hàng cao bằng nhau như mẫu */
+#tab-settings .grid.g2 { align-items: stretch !important; }

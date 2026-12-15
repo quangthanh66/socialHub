@@ -78,6 +78,28 @@ def setup_password():
     print("Đã đặt mật khẩu chung.")
 
 
+def setup_update_token():
+    """Mã GitHub (chỉ quyền đọc) để nút "Cập nhật phần mềm" tải bản mới. Bỏ trống được."""
+    env = BASE_DIR / ".env"
+    txt = env.read_text(encoding="utf-8") if env.exists() else ""
+    m = re.search(r"(?m)^GITHUB_TOKEN=(.*)$", txt)
+    if m and m.group(1).strip():
+        print("Đã có mã GitHub để cập nhật — giữ nguyên.")
+        return
+    print("\n--- CẬP NHẬT TỪ GITHUB ---")
+    print("Dán mã GitHub (chỉ quyền đọc) để sau này bấm nút Cập nhật trong tool. Chưa có thì Enter bỏ qua.")
+    tok = ask("Mã GitHub", "").strip()
+    if not tok:
+        return
+    line = f"GITHUB_TOKEN={tok}"
+    if re.search(r"(?m)^#?\s*GITHUB_TOKEN=", txt):
+        txt = re.sub(r"(?m)^#?\s*GITHUB_TOKEN=.*$", lambda _: line, txt)
+    else:
+        txt = txt.rstrip("\n") + f"\n\n# Mã GitHub (chỉ đọc) cho nút Cập nhật phần mềm\n{line}\n"
+    env.write_text(txt, encoding="utf-8")
+    print("Đã lưu.")
+
+
 def setup_team():
     """Tên nhân viên để chọn ở ô "Tôi là..." (không cần mật khẩu riêng)."""
     if one("SELECT id FROM members LIMIT 1"):
@@ -124,4 +146,5 @@ def setup_manager():
 if __name__ == "__main__":
     setup_projects()
     setup_password()
+    setup_update_token()
     setup_team()

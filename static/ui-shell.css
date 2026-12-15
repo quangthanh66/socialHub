@@ -1,0 +1,316 @@
+/* =====================================================================
+   ui-shell.css — KHUNG: thanh trên (header), sidebar (aside), .layout, mobile.
+   Đo theo mẫu: sidebar rộng 256px, topbar cao 64px, mục menu cao 36px,
+   đệm ngang 12px, icon 20px nét mảnh, bo 8px, nền mục chọn trắng 8%.
+   Dùng token của ui-base.css (có giá trị dự phòng nếu thiếu).
+   ===================================================================== */
+
+:root {
+  --sh-w: 256px;                                   /* độ rộng sidebar */
+  --sh-h: 64px;                                    /* chiều cao topbar */
+  --sh-bg: var(--side, rgba(0,0,0,.28));           /* nền sidebar tối trong suốt */
+  --sh-top: rgba(0,0,0,.10);                       /* nền topbar (gần như trong suốt) */
+  --sh-line: rgba(255,255,255,.12);                /* viền khung (sidebar/topbar) */
+  --sh-fg: var(--ink, #fafafa);                                /* chữ menu */
+  --sh-fg2: rgba(255,255,255,.78);                 /* chữ menu chưa chọn */
+  --sh-mute: rgba(255,255,255,.55);                /* nhãn nhóm, chữ phụ */
+  --sh-hover: rgba(255,255,255,.06);               /* nền hover mục menu */
+  --sh-on: rgba(255,255,255,.10);                  /* nền mục đang chọn */
+  --sh-r: 8px;                                     /* bo góc mục menu */
+  --sh-pill-line: rgba(255,255,255,.16);           /* viền pill dự án */
+  --sh-pill-bg: rgba(255,255,255,.04);
+  --sh-badge: #ef4444;                             /* chấm/đếm thông báo đỏ */
+}
+
+/* ---------- thanh trên ---------- */
+header {
+  height: var(--sh-h);
+  gap: 14px;
+  padding: 0 24px 0 0;
+  background: var(--sh-top);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  border-bottom: 1px solid var(--sh-line);
+  box-shadow: none;
+  color: var(--sh-fg);
+  z-index: 12;                                     /* dưới .shade(20)/drawer/modal */
+}
+
+/* logo: khối trái rộng bằng sidebar, nền như sidebar, viền phải mảnh */
+header h1 {
+  width: var(--sh-w);
+  height: var(--sh-h);
+  padding: 0 16px 0 20px;
+  gap: 10px;
+  background: var(--sh-bg);
+  border-right: 1px solid var(--sh-line);
+  color: var(--sh-fg);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  line-height: 1.2;
+}
+header h1 i {
+  width: 32px; height: 32px;
+  border-radius: 9px;
+  background: #fff;
+  color: #0a0a0a;
+  box-shadow: none;
+  font-size: 15px;
+  font-weight: 700;
+}
+header h1 span { display: flex; flex-direction: column; min-width: 0; }
+/* dòng phụ nhỏ dưới tên (nếu markup có <small>) */
+header h1 span small { font-size: 12px; font-weight: 400; color: var(--sh-fg2); letter-spacing: 0; margin-top: 1px; }
+
+/* ---------- nút dự án dạng pill ---------- */
+#projects { gap: 8px; padding: 4px 2px; align-items: center; }
+#projects button {
+  height: 34px;
+  padding: 0 13px 0 11px;
+  gap: 8px;
+  border: 1px solid var(--sh-pill-line);
+  background: var(--sh-pill-bg);
+  color: var(--sh-fg2);
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 500;
+  box-shadow: none;
+  transition: background .15s, border-color .15s, color .15s;
+}
+#projects button:hover {
+  transform: none;
+  box-shadow: none;
+  background: var(--sh-hover);
+  border-color: rgba(255,255,255,.30);
+  color: var(--sh-fg);
+}
+#projects button .pdot {
+  width: 8px; height: 8px;
+  background: var(--pc, #fff);
+  box-shadow: 0 0 0 2px rgba(255,255,255,.14);
+}
+/* đang chọn: nền trắng chữ đen như nút chính của mẫu */
+#projects button.on {
+  background: #fff;
+  color: #0a0a0a;
+  border-color: #fff;
+  font-weight: 600;
+  box-shadow: none;
+}
+#projects button.on .pdot { background: var(--pc, #0a0a0a); box-shadow: 0 0 0 2px rgba(0,0,0,.08); }
+#projects button.all { --pc: rgba(255,255,255,.85); }
+#projects button.all.on { --pc: #0a0a0a; }
+/* số kênh: chữ mờ nhỏ */
+#projects .cnt { font-size: 11.5px; opacity: 1; color: var(--sh-mute); font-weight: 500; }
+#projects button.on .cnt { color: rgba(10,10,10,.55); }
+/* badge đỏ: nhỏ, tròn như chấm thông báo của mẫu */
+#projects .badge {
+  min-width: 18px; height: 18px; line-height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--sh-badge);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-align: center;
+}
+#projects button.on .badge { box-shadow: 0 0 0 2px #fff; }
+/* nút "+ Dự án": viền đứt mảnh, trong suốt */
+#projects button.addp {
+  border-style: dashed;
+  border-color: rgba(255,255,255,.28);
+  background: transparent;
+  color: var(--sh-fg2);
+  padding: 0 14px;
+}
+#projects button.addp:hover { border-style: solid; color: var(--sh-fg); background: var(--sh-hover); }
+
+/* ---------- hộp người dùng / select "Tôi là" (kiểu ô tìm kiếm bo tròn của mẫu) ---------- */
+#userBox { gap: 10px; font-size: 13px; color: var(--sh-fg2); }
+#userBox .mute { color: var(--sh-mute); }
+#userBox b { color: var(--sh-fg); font-weight: 600; }
+#userBox select {
+  height: 36px;
+  min-width: 150px;
+  padding: 0 34px 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--sh-pill-line);
+  background-color: rgba(255,255,255,.05);
+  color: var(--sh-fg);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23ffffffb3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px 16px;
+  box-shadow: none;
+  cursor: pointer;
+}
+#userBox select:hover { border-color: rgba(255,255,255,.30); background-color: var(--sh-hover); }
+#userBox select:focus { outline: none; border-color: rgba(255,255,255,.40); box-shadow: 0 0 0 3px rgba(255,255,255,.10); }
+#userBox select option { background: #0f2a24; color: #fafafa; }
+#userBox button.b { height: 34px; border-radius: 999px; padding: 0 14px; }
+
+/* ---------- khung lưới ---------- */
+.layout { grid-template-columns: var(--sh-w) minmax(0,1fr); min-height: calc(100vh - var(--sh-h)); }
+
+/* ---------- sidebar ---------- */
+aside {
+  top: var(--sh-h);
+  height: calc(100vh - var(--sh-h));
+  padding: 12px 12px 10px;
+  background: var(--sh-bg);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  border-right: 1px solid var(--sh-line);
+  color: var(--sh-fg2);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,.18) transparent;
+}
+aside .lbl {
+  margin: 4px 12px 6px;
+  height: 24px;
+  display: flex; align-items: center;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--sh-mute);
+}
+nav { gap: 2px; }
+nav button {
+  height: 36px;
+  padding: 0 12px;
+  gap: 12px;
+  border-radius: var(--sh-r);
+  color: var(--sh-fg2);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background .15s, color .15s;
+}
+nav button:hover { background: var(--sh-hover); color: var(--sh-fg); }
+nav button.on {
+  background: var(--sh-on);
+  color: var(--sh-fg);
+  font-weight: 500;
+  box-shadow: none;
+}
+/* icon nét 20px, không ô nền, cùng màu chữ */
+nav svg,
+nav button[data-tab] svg {
+  width: 20px; height: 20px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: currentColor;
+  stroke-width: 1.75;
+  opacity: .92;
+}
+nav button.on svg,
+nav button.on[data-tab] svg { background: none; color: currentColor; opacity: 1; }
+nav button:focus-visible { outline: 2px solid rgba(255,255,255,.35); outline-offset: -2px; }
+/* đếm thông báo trong menu */
+nav button .n {
+  min-width: 20px; height: 20px; line-height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--sh-badge);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+/* nhóm dưới (Cài đặt): viền trên mảnh chạy hết bề ngang sidebar như footer mẫu */
+nav.bottom {
+  margin: auto -12px 0;
+  padding: 10px 12px 0;
+  border-top: 1px solid var(--sh-line);
+}
+
+/* ---------- kênh của dự án ---------- */
+#channels { margin-top: 20px; }
+#channels .lbl { margin-left: 12px; }
+#channels .ch {
+  gap: 12px;
+  padding: 7px 12px;
+  border-radius: var(--sh-r);
+  font-size: 13px;
+  line-height: 1.3;
+  transition: background .15s;
+}
+#channels .ch:hover { background: var(--sh-hover); }
+#channels .ch b { color: var(--sh-fg); font-weight: 500; font-size: 13.5px; }
+#channels .ch span { color: var(--sh-mute); font-size: 11.5px; margin-top: 1px; }
+
+/* icon kênh: ô vuông bo góc, giữ màu thương hiệu nhưng dịu hơn + viền mờ */
+.dot {
+  width: 28px; height: 28px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.22);
+}
+.p-facebook  { background: linear-gradient(135deg, rgba(76,141,255,.88), rgba(24,94,210,.88)); }
+.p-instagram { background: linear-gradient(135deg, rgba(250,190,90,.9), rgba(226,80,120,.88) 55%, rgba(140,60,190,.88)); }
+.p-youtube   { background: linear-gradient(135deg, rgba(255,92,92,.9), rgba(200,20,20,.9)); }
+.p-tiktok    { background: linear-gradient(135deg, rgba(37,244,238,.55), rgba(10,10,10,.85) 45%, rgba(10,10,10,.85) 55%, rgba(254,44,85,.6)); }
+.p-demo      { background: rgba(255,255,255,.18); }
+
+/* ---------- mobile (<900px) ---------- */
+@media (max-width: 900px) {
+  :root { --sh-h: 56px; }
+  header { padding: 0 12px 0 0; gap: 10px; }
+  header h1 { width: auto; padding: 0 12px; border-right: 1px solid var(--sh-line); }
+  header h1 span { display: none; }
+  #projects button { height: 32px; font-size: 13px; padding: 0 11px 0 9px; }
+  #projects .cnt { display: none; }
+  #userBox select { min-width: 0; max-width: 128px; height: 32px; padding: 0 28px 0 12px; }
+  #userBox { gap: 6px; }
+
+  .layout { grid-template-columns: minmax(0,1fr); }
+  /* sidebar thành dải menu ngang dính dưới topbar */
+  aside {
+    top: var(--sh-h);
+    height: auto;
+    z-index: 15;
+    padding: 8px 12px;
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--sh-line);
+    background: rgba(4,24,20,.55);
+  }
+  aside::-webkit-scrollbar { display: none; }
+  aside .lbl, #channels { display: none; }
+  nav, nav.bottom { flex-direction: row; gap: 4px; margin: 0; padding: 0; border: 0; }
+  nav button { height: 34px; padding: 0 12px; gap: 8px; font-size: 13.5px; }
+  nav svg, nav button[data-tab] svg { width: 18px; height: 18px; }
+  nav button.on { background: rgba(255,255,255,.14); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+}
+
+/* ---------- sửa lỗi QA ---------- */
+/* dải pill dự án: mép phải mờ dần để gợi ý còn nội dung cuộn ngang */
+@media (max-width: 1100px) {
+  #projects {
+    min-width: 0; flex: 1 1 auto; overflow-x: auto; scrollbar-width: none;
+    padding-right: 40px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent);
+  }
+  #projects::-webkit-scrollbar { display: none; }
+  #userBox { flex: 0 0 auto; }
+}
+@media (max-width: 900px) {
+  #projects { padding-right: 28px;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+  #userBox > .mute { display: none; }
+  #userBox select { max-width: 104px; }
+}

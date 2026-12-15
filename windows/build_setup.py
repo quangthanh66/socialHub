@@ -48,6 +48,10 @@ def main():
         for f in files():
             z.write(ROOT / f, f)
             n += 1
+        # phiên bản đang đóng gói, để nút "Cập nhật" trên máy chủ biết đang chạy bản nào
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        if sha:
+            z.writestr("BUILD_SHA", sha)
     names = zipfile.ZipFile(buf).namelist()
     assert "windows/setup.ps1" in names and "app/main.py" in names, "thiếu file chính"
     bad = [x for x in names if x in SECRETS or x.startswith("data/") and x != "data/.gitkeep"]

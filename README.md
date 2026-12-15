@@ -33,7 +33,8 @@ Tool chạy trên một máy Windows, mở bằng trình duyệt tại `http://l
 3. Bộ cài tự làm: cài Python, thư viện, Git, Claude Code → hỏi tên các dự án, **mật khẩu chung** (lưu ở `SITE_PASSWORD` trong `.env`), tên các thành viên → mở tường lửa cho mạng văn phòng → (tuỳ chọn) cài Tailscale trên **máy chủ** và bật **Funnel** để có link `https://<tên-máy>.<tailnet>.ts.net` dùng từ bất cứ đâu → tự chạy cùng Windows, không cho máy ngủ.
 4. Đăng nhập Claude Code khi cửa sổ Claude hiện ra (gõ `/exit` khi xong).
 5. **Nhân viên không cần cài gì:** mở link (trong văn phòng `http://<IP máy chủ>:8800`, ở ngoài dùng link https), nhập mật khẩu chung, chọn "Tôi là…". Link được lưu ra Desktop máy chủ. Nhập sai 10 lần/15 phút thì máy đó bị khoá 15 phút. Ai có mật khẩu chung đều có quyền quản lý (kể cả xem mật khẩu kênh), nên dùng mật khẩu dài nếu mở link Internet.
-6. **Cập nhật bản mới:** đóng gói lại rồi chạy file mới trên máy chủ. Dữ liệu (`data/`), `.env`, `config/accounts.yaml`, file thông tin dự án đã sửa đều giữ nguyên.
+6. **Cập nhật bản mới (1 nút):** sửa code ở máy khác → `git push` lên GitHub → trên máy chủ vào **Cài đặt → Cập nhật phần mềm** → **Kiểm tra bản mới** → **Cập nhật ngay**. Tool tải bản mới, chạy thử, sao lưu, chép đè rồi tự khởi động lại (cần chạy bằng `start.bat`/tự khởi động). Repo riêng tư nên máy chủ cần `GITHUB_TOKEN` trong `.env` (GitHub → Settings → Developer settings → Fine-grained tokens → chỉ repo này → Contents: Read-only). Cách cũ vẫn dùng được: đóng gói lại rồi chạy file cài mới.
+   Dù cập nhật cách nào, dữ liệu (`data/`), `.env`, `config/accounts.yaml`, file thông tin dự án đã sửa đều giữ nguyên.
 
 Cài ở `C:\SocialHub`. Nên chạy bộ cài bằng chính tài khoản Windows sẽ dùng máy (Claude đăng nhập theo tài khoản Windows), và bật tự đăng nhập Windows để mất điện vẫn tự chạy lại.
 

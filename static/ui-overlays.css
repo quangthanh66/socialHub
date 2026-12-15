@@ -1,0 +1,335 @@
+/* ui-overlays.css — lớp phủ & trang đặc biệt theo phong cách kính trên nền xanh
+   (drawer chi tiết, popup, màn hình đăng nhập, trang Yêu cầu, Thông tin dự án) */
+
+:root {
+  /* màu nền lớp phủ: xanh rêu/teal đậm, trong suốt để nền gradient xuyên qua */
+  --ov-panel: rgba(6, 10, 9, .86);             /* drawer, popup: đen trung tính trong */
+  --ov-panel-solid: #070b0a;                   /* dự phòng khi trình duyệt không có blur */
+  --ov-glass: rgba(255, 255, 255, .05);        /* khối con trong suốt */
+  --ov-glass-2: rgba(255, 255, 255, .08);      /* hover / nhấn mạnh nhẹ */
+  --ov-line: rgba(255, 255, 255, .15);         /* viền mảnh */
+  --ov-line-2: rgba(255, 255, 255, .20);       /* viền đậm hơn chút */
+  --ov-ink: var(--ink, #f5f7f6);
+  --ov-mute: var(--mute, rgba(235, 245, 240, .62));
+  --ov-r: 14px;                                /* bo góc khung lớn */
+  --ov-r-sm: 10px;                             /* bo góc khối con */
+  --ov-blur: blur(22px) saturate(140%);
+  --ov-scrim: rgba(2, 14, 11, .45);            /* màn che sau drawer/popup */
+  /* màu trạng thái (dịu, hợp nền xanh) */
+  --ov-ok: #6ee7b7;
+  --ov-info: #7dd3fc;
+  --ov-warn: #fcd34d;
+  --ov-bad: #fca5a5;
+  --ov-need: #f9a8d4;
+}
+
+/* ---------- màn che ---------- */
+.shade { background: var(--ov-scrim); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+
+/* ---------- drawer chi tiết bên phải ---------- */
+.drawer {
+  background: var(--ov-panel-solid);
+  background: var(--ov-panel);
+  backdrop-filter: var(--ov-blur); -webkit-backdrop-filter: var(--ov-blur);
+  border-left: 1px solid var(--ov-line);
+  box-shadow: none;
+  color: var(--ov-ink);
+}
+.drawer .dh {
+  background: transparent;
+  border-bottom: 1px solid var(--ov-line);
+  padding: 18px 22px;
+}
+.drawer .dh b { font-size: 17px; font-weight: 600; letter-spacing: -.2px; color: var(--ov-ink); }
+.drawer .db { padding: 6px 22px 32px; }
+/* nút đóng drawer: ô vuông 32px viền mảnh như nút đóng popup */
+.drawer .dh .dclose { width: 32px; height: 32px; padding: 0; border-radius: 8px; font-size: 14px; flex: 0 0 auto; }
+
+/* khối phân đoạn trong drawer / popup */
+.sect { border-top: 1px solid var(--ov-line); margin-top: 20px; padding-top: 16px; }
+.sect h4 { font-size: 14px; font-weight: 600; color: var(--ov-ink); letter-spacing: -.1px; }
+
+/* khối "Nhờ Claude làm": thẻ kính viền mảnh, tiêu đề trắng */
+.claudebox {
+  background: var(--ov-glass);
+  border: 1px solid var(--ov-line);
+  border-radius: var(--ov-r-sm);
+  padding: 16px;
+}
+.claudebox > b {
+  background: none; -webkit-background-clip: initial; background-clip: initial;
+  color: var(--ov-ink); font-weight: 600; font-size: 14.5px;
+}
+.claudebox > b::before { color: var(--ov-mute); }
+
+/* lịch sử trao đổi */
+.act { border-bottom: 1px solid rgba(255, 255, 255, .07); padding: 10px 0; color: var(--ov-ink); }
+.act .who { font-weight: 600; }
+.act.change { color: var(--ov-mute); }
+
+/* checklist */
+.cl { padding: 6px 0; }
+.cl a { color: var(--ov-ink); text-decoration: none; }
+.cl a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- popup ---------- */
+.modal {
+  background: var(--ov-panel-solid);
+  background: var(--ov-panel);
+  backdrop-filter: var(--ov-blur); -webkit-backdrop-filter: var(--ov-blur);
+  border: 1px solid var(--ov-line);
+  border-radius: var(--ov-r);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .28);
+  color: var(--ov-ink);
+}
+.modal .mh {
+  background: transparent;
+  border-bottom: 1px solid var(--ov-line);
+  padding: 16px 20px;
+  color: var(--ov-ink);
+}
+.modal .mh #mIcon:not(:empty) {
+  width: 34px; height: 34px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--ov-line); border-radius: 9px; background: var(--ov-glass);
+  font-size: 15px;
+}
+.modal .mh b { font-size: 16px; font-weight: 600; letter-spacing: -.2px; }
+.modal .mh button {
+  background: var(--ov-glass); border: 1px solid var(--ov-line); color: var(--ov-ink);
+  width: 32px; height: 32px; padding: 0; border-radius: 8px;
+}
+.modal .mh button:hover { background: var(--ov-glass-2); border-color: var(--ov-line-2); color: #fff; box-shadow: none; }
+.modal .mb { padding: 8px 20px 20px; }
+.shade.top { background: var(--ov-scrim); }
+
+/* ghi chú cảnh báo trong popup import */
+.imp-note {
+  background: rgba(252, 211, 77, .08);
+  border: 1px solid rgba(252, 211, 77, .30);
+  color: #fde68a;
+  border-radius: var(--ov-r-sm);
+}
+.imp-note code { background: rgba(255, 255, 255, .1); color: #fff; }
+.imp-tbl { width: 100%; border-collapse: collapse; }
+.imp-tbl th {
+  text-align: left; font-size: 12px; font-weight: 500; color: var(--ov-mute);
+  padding: 8px; border-bottom: 1px solid var(--ov-line);
+}
+.imp-tbl td { border-bottom: 1px solid rgba(255, 255, 255, .06); }
+.imp-tbl tr:last-child td { border-bottom: 0; }
+
+/* ô mật khẩu / sao chép */
+.secret input { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .04em; }
+.eye { border-radius: 8px; }
+.eye svg { stroke: currentColor; }
+.keybtn .kd { background: var(--ov-ok); box-shadow: 0 0 0 3px rgba(110, 231, 183, .15); }
+.keybtn .kd.no { background: rgba(255, 255, 255, .28); box-shadow: none; }
+
+/* ô nhập trong lớp phủ: kính tối, viền mảnh (đặt riêng để luôn đúng trên nền panel) */
+.drawer :is(input, textarea, select),
+.modal :is(input, textarea, select),
+.login :is(input, textarea, select) {
+  background-color: rgba(255, 255, 255, .04);
+  border: 1px solid var(--ov-line);
+  border-radius: 10px;
+  color: var(--ov-ink);
+}
+.drawer :is(input, textarea, select):focus,
+.modal :is(input, textarea, select):focus,
+.login :is(input, textarea, select):focus {
+  background-color: rgba(255, 255, 255, .07);
+  border-color: rgba(255, 255, 255, .42);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, .10);
+}
+.drawer :is(input, textarea)::placeholder,
+.modal :is(input, textarea)::placeholder,
+.login input::placeholder { color: rgba(235, 245, 240, .40); }
+/* select: mũi tên nét mảnh tự vẽ */
+.drawer select:not([multiple]), .modal select:not([multiple]) {
+  appearance: none; -webkit-appearance: none; padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23e6efeb' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center;
+}
+.drawer select option, .modal select option { background: #0b0f0e; color: var(--ov-ink); }
+.drawer input[readonly], .modal input[readonly] { background: rgba(0, 0, 0, .14); }
+.drawer input[type=checkbox], .modal input[type=checkbox] { accent-color: #fff; }
+.drawer label, .modal label, .login label { color: var(--ov-mute); }
+.drawer, .modal { color-scheme: dark; }
+
+/* ---------- màn hình đăng nhập / mật khẩu chung ---------- */
+.login {
+  /* cùng nền gradient với trang (token --grad của ui-base.css) */
+  background-color: var(--bg, #12352a);
+  background-image: var(--grad);
+  color-scheme: dark;
+  flex-direction: column;
+}
+.login .card {
+  width: min(400px, 92vw);
+  padding: 30px 26px 24px;
+  background: rgba(255, 255, 255, .05);
+  backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, .15);
+  border-radius: 14px;
+  box-shadow: none;
+  color: var(--ov-ink);
+}
+/* logo nhỏ nằm trên, ngoài thẻ (vẽ bằng CSS, không dùng ảnh) */
+.login::before {
+  content: "S";
+  display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  width: 36px; height: 36px; margin: 0 0 22px;
+  border-radius: 10px; background: #fff; color: #0b1f1a;
+  font-weight: 700; font-size: 17px;
+}
+.login .card h3 {
+  margin: 0 0 18px; text-align: center; justify-content: center;
+  font-size: 20px; font-weight: 600; letter-spacing: -.4px; color: #fff;
+}
+.login .card h3::before { display: none; }
+.login .card label { color: #fff; font-weight: 500; font-size: 13px; margin: 14px 0 6px; }
+.login .card input { height: 36px; border-radius: 10px; }
+.login #lgBtn {
+  height: 36px; border-radius: 10px;
+  background: #fff; color: #0a0a0a; border: 1px solid #fff;
+  font-weight: 500; box-shadow: none;
+}
+.login #lgBtn:hover { background: rgba(255, 255, 255, .88); color: #0a0a0a; }
+.login #lgHint { text-align: center; color: var(--ov-mute); margin: 16px 0 0; }
+.login .lg-sub { text-align: center; color: var(--ov-mute); margin: -12px 0 8px; }
+
+/* ---------- trang Yêu cầu ---------- */
+/* thẻ yêu cầu: bỏ viền trái dày, dùng chấm trạng thái mảnh ở cạnh trái */
+.rq { position: relative; border-left: 1px solid var(--line, rgba(255,255,255,.15)); }
+.rq::before {
+  content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px;
+  border-radius: 0 3px 3px 0; background: rgba(255, 255, 255, .55);
+}
+.rq.st-done::before { background: var(--ov-ok); }
+.rq.st-processing::before, .rq.st-pending::before { background: var(--ov-info); }
+.rq.st-error::before { background: var(--ov-bad); }
+.rq.st-need_info::before { background: var(--ov-need); }
+.rq.st-error, .rq.st-done, .rq.st-processing, .rq.st-pending { border-left-color: var(--line, rgba(255,255,255,.15)); }
+.rq.st-need_info {
+  border-left-color: rgba(249, 168, 212, .45);
+  border-color: rgba(249, 168, 212, .45);
+  box-shadow: 0 0 0 1px rgba(249, 168, 212, .18);
+}
+.rq .txt { font-size: 15.5px; font-weight: 500; letter-spacing: -.1px; margin-top: 8px; color: var(--ov-ink); }
+
+/* Claude hỏi bổ sung */
+.ask {
+  background: rgba(249, 168, 212, .07);
+  border: 1px solid rgba(249, 168, 212, .30);
+  border-radius: var(--ov-r-sm);
+  padding: 14px 16px;
+}
+.ask > b { color: #fbcfe8; font-weight: 600; }
+.ask textarea {
+  background: rgba(0, 0, 0, .16);
+  border: 1px solid var(--ov-line);
+  border-radius: 10px;
+  color: var(--ov-ink);
+}
+.ask textarea::placeholder { color: rgba(235, 245, 240, .40); }
+
+/* hỏi - đáp đã có */
+.qa {
+  background: var(--ov-glass);
+  border: 1px solid var(--ov-line);
+  border-radius: var(--ov-r-sm);
+  padding: 12px 14px;
+}
+.qa .a { color: var(--ov-ok); }
+.qa .a b { color: #fff; }
+
+/* các bước xử lý: pill viền mảnh */
+.flow { gap: 6px; margin-top: 14px; }
+.flow .stp {
+  background: transparent;
+  border: 1px solid var(--ov-line-2);
+  color: var(--ov-mute);
+  padding: 2px 10px; font-weight: 500;
+}
+.flow .stp.on { background: #fff; border-color: #fff; color: #0a0a0a; }
+.flow .stp.ok { background: rgba(110, 231, 183, .08); border-color: rgba(110, 231, 183, .35); color: var(--ov-ok); }
+.flow .stp.need { background: rgba(249, 168, 212, .08); border-color: rgba(249, 168, 212, .40); color: var(--ov-need); }
+.flow i { color: rgba(255, 255, 255, .30); }
+
+/* kết quả Claude */
+.res {
+  background: rgba(0, 0, 0, .10);
+  border: 1px solid var(--ov-line);
+  border-radius: var(--ov-r-sm);
+  padding: 14px 16px;
+  color: var(--ov-ink);
+}
+.res.mute { color: var(--ov-mute); }
+
+/* góp ý tiếp theo */
+.fu { border-left: 2px solid var(--ov-line-2); padding-left: 14px; }
+
+/* tiến độ: thanh trắng mảnh trên rãnh mờ */
+.prog { margin-top: 14px; color: var(--ov-ink); }
+.prog .bar { height: 6px; background: rgba(255, 255, 255, .12); margin-top: 8px; }
+.prog .bar i { background: #fff; }
+
+/* ---------- Thông tin dự án ---------- */
+#tab-project .rules li { color: rgba(245, 247, 246, .86); }
+#tab-project .rules li::marker { color: rgba(255, 255, 255, .45); }
+#tab-project .rules b { color: #fff; }
+#tab-project #kFile { color: var(--ov-mute); }
+#tab-project #kVersions.res { background: rgba(0, 0, 0, .10); }
+#tab-project #kText {
+  background: rgba(0, 0, 0, .16);
+  border: 1px solid var(--ov-line);
+  color: var(--ov-ink);
+  border-radius: var(--ov-r-sm);
+  line-height: 1.6;
+}
+/* nội dung markdown thương hiệu */
+#tab-project .md h1 { font-size: 20px; font-weight: 600; letter-spacing: -.3px; color: #fff; }
+#tab-project .md h2 { color: #fff; font-weight: 600; font-size: 15px; padding-bottom: 6px; border-bottom: 1px solid var(--ov-line); }
+#tab-project .md h3 { color: rgba(255, 255, 255, .9); font-weight: 600; }
+#tab-project .md li::marker { color: rgba(255, 255, 255, .45); }
+#tab-project .md blockquote {
+  background: var(--ov-glass); border-left: 2px solid rgba(255, 255, 255, .45);
+  color: rgba(245, 247, 246, .82);
+}
+/* markdown trong kết quả Claude / drawer cũng theo tông trắng */
+.res.md h2, .drawer .md h2, .modal .md h2 { color: #fff; }
+.res.md li::marker, .ask .md li::marker, .qa .md li::marker { color: rgba(255, 255, 255, .45); }
+.res.md blockquote, .drawer .md blockquote {
+  background: var(--ov-glass); border-left: 2px solid rgba(255, 255, 255, .45); color: rgba(245, 247, 246, .82);
+}
+
+/* ô nhập trên thẻ đăng nhập: tối hơn thẻ một chút cho rõ */
+.login .card input { background-color: transparent; border-color: rgba(255, 255, 255, .10); }
+.login .card input:focus { background-color: rgba(255, 255, 255, .04); }
+.imp-tbl input[type=checkbox] { vertical-align: middle; }
+
+/* ---------- sửa lỗi QA ---------- */
+/* hàng trạng thái drawer: chip không bị kéo giãn, ô link cùng cỡ với nút nhỏ */
+.drawer .row > .chip { flex: 0 0 auto; }
+.drawer #xPostUrl { height: 30px; padding: 4px 10px; font-size: 13px; }
+.drawer .row button.sm { height: 30px; }
+/* khoá cuộn trang phía sau khi mở drawer / popup */
+body:has(#drawer:not(.hidden)), body:has(#modal:not(.hidden)) { overflow: hidden; }
+/* checkbox trong lớp phủ giữ kiểu ô vuông bo 4px */
+.drawer input[type=checkbox], .modal input[type=checkbox], .login input[type=checkbox] { border-radius: 4px; border-color: rgba(255, 255, 255, .35); }
+.drawer input[type=checkbox]:checked, .modal input[type=checkbox]:checked { border-color: #fff; }
+/* placeholder ô mật khẩu dùng font thường */
+.secret input::placeholder { font-family: var(--font, Inter, system-ui, sans-serif); letter-spacing: normal; }
+/* vạch trạng thái thẻ yêu cầu: mảnh, chỉ nổi ở trạng thái cần chú ý */
+.rq::before { width: 2px; opacity: .55; }
+.rq.st-done::before { background: rgba(255, 255, 255, .25); opacity: 1; }
+.rq.st-need_info::before, .rq.st-error::before { width: 3px; opacity: 1; }
+/* popup import trên điện thoại */
+@media (max-width: 560px) {
+  .imp-tbl th:first-child { width: 28px !important; }
+  .imp-tbl th:nth-child(2) { width: 80px !important; }
+  .imp-tbl th:last-child, .imp-tbl td:last-child { display: none; }
+  .imp-tbl td { padding: 6px 4px; }
+  .modal.wide { width: calc(100vw - 20px); }
+}

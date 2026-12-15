@@ -1,0 +1,248 @@
+/* =====================================================================
+   ui-base.css — NỀN TẢNG giao diện kính trên nền gradient xanh
+   (token dùng chung, nền trang, chữ, tiện ích chung). Nạp sau <style> gốc.
+   Các file ui-*.css khác chỉ nên dùng token ở đây, không tự đặt mã màu mới.
+   ===================================================================== */
+
+:root {
+  color-scheme: dark;                         /* để control gốc (select, date, scrollbar) dùng bản tối */
+
+  /* --- nền trang --- */
+  --bg: #12352a;                              /* màu nền đặc dự phòng (giữa dải gradient) */
+  --bg-deep: #08201b;                         /* tông tối nhất của nền, dùng cho chỗ cần nền đặc */
+  --grad:
+    radial-gradient(ellipse 55% 50% at 24% 16%, rgba(78,118,36,.55) 0%, rgba(78,118,36,0) 72%),
+    radial-gradient(ellipse 46% 44% at 50% 52%, rgba(34,112,84,.50) 0%, rgba(34,112,84,0) 72%),
+    radial-gradient(ellipse 40% 36% at 34% 74%, rgba(40,100,70,.30) 0%, rgba(40,100,70,0) 70%),
+    radial-gradient(ellipse 50% 60% at 94% 30%, rgba(4,34,38,.75) 0%, rgba(4,34,38,0) 72%),
+    radial-gradient(ellipse 60% 50% at 80% 100%, rgba(4,22,20,.70) 0%, rgba(4,22,20,0) 70%),
+    linear-gradient(135deg, #22401a 0%, #1d4128 30%, #18403a 58%, #0e2b2a 80%, #0a201d 100%);
+
+  /* --- chữ --- */
+  --ink: #fafafa;                             /* chữ chính */
+  --ink2: rgba(255,255,255,.86);              /* chữ phụ đậm */
+  --mute: rgba(255,255,255,.64);              /* chữ mờ (mô tả, nhãn) */
+  --mute2: rgba(255,255,255,.44);             /* chữ rất mờ (trục biểu đồ, placeholder) */
+  --font: "Inter", "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "JetBrains Mono", Consolas, monospace;
+  --fs: 14px; --fs-sm: 12.5px; --fs-xs: 11.5px; --fs-h2: 24px; --fs-h3: 17px;
+  --fw: 400; --fw-m: 500; --fw-s: 600; --fw-b: 700;
+
+  /* --- viền & kính --- */
+  --line: rgba(255,255,255,.15);              /* viền thẻ, viền chính */
+  --line2: rgba(255,255,255,.08);             /* đường kẻ trong (hàng bảng, phân cách) */
+  --line3: rgba(255,255,255,.26);             /* viền khi hover / nhấn */
+  --glass: rgba(255,255,255,.05);             /* nền kính thẻ */
+  --glass2: rgba(255,255,255,.08);            /* nền kính nổi hơn (hover, mục đang chọn, nút phụ) */
+  --glass3: rgba(255,255,255,.12);            /* nền kính đậm (pill, ô icon, mục active) */
+  --card: rgba(255,255,255,.05);              /* = nền thẻ (giữ tên cũ CSS gốc đang dùng) */
+  --card-grad: linear-gradient(180deg, rgba(255,255,255,.065), rgba(255,255,255,.025));
+  --pop: rgba(10,30,26,.92);                  /* nền popup/drawer/modal/toast (gần đặc) */
+  --side: rgba(0,0,0,.28);                    /* nền sidebar/topbar tối trong suốt */
+  --side2: rgba(0,0,0,.18);
+  --shade: rgba(2,12,10,.55);                 /* lớp phủ sau drawer/modal */
+  --blur: blur(14px);
+  --input-bg: rgba(255,255,255,.06);
+  --input-line: rgba(255,255,255,.16);
+  --ring: rgba(255,255,255,.32);              /* viền focus */
+  --ring-soft: 0 0 0 3px rgba(255,255,255,.10);
+  --chip: rgba(255,255,255,.10);
+
+  /* --- bo góc, bóng, khoảng cách --- */
+  --r: 14px;                                  /* thẻ */
+  --r-md: 10px;                               /* nút, ô nhập, khối con */
+  --r-sm: 8px;                                /* nút nhỏ, ô icon */
+  --r-pill: 999px;
+  --sh: none;                                 /* thẻ không bóng đổ */
+  --sh2: 0 24px 60px rgba(0,0,0,.40);         /* chỉ cho popup/drawer */
+  --gap: 24px;                                /* khoảng cách giữa thẻ */
+  --pad: 24px;                                /* đệm trong thẻ */
+
+  /* --- nhấn (mẫu dùng trắng làm màu nhấn chính) --- */
+  --acc: #ffffff;                             /* nút chính nền trắng, link, focus */
+  --acc-ink: #0a0a0a;                         /* chữ trên nền --acc */
+  --acc2: #c9f2dc;                            /* nhấn phụ: trắng ngả bạc hà */
+  --acc-soft: rgba(255,255,255,.10);
+
+  /* --- màu trạng thái (dịu, hợp nền xanh) + bản -soft nền mờ + bản -ink chữ trên nền soft --- */
+  --ok: #4ade80;   --ok-soft: rgba(74,222,128,.16);   --ok-ink: #bbf7d0;   --ok-line: rgba(74,222,128,.38);
+  --warn: #fbbf24; --warn-soft: rgba(251,191,36,.16); --warn-ink: #fde68a; --warn-line: rgba(251,191,36,.38);
+  --bad: #f87171;  --bad-soft: rgba(248,113,113,.17); --bad-ink: #fecaca;  --bad-line: rgba(248,113,113,.40);
+  --info: #67e8f9; --info-soft: rgba(103,232,249,.15); --info-ink: #cffafe; --info-line: rgba(103,232,249,.36);
+  --pink: #f9a8d4; --pink-soft: rgba(244,114,182,.17); --pink-ink: #fbcfe8; --pink-line: rgba(244,114,182,.42);
+  --violet: #c4b5fd; --violet-soft: rgba(167,139,250,.17); --violet-ink: #ddd6fe; --violet-line: rgba(167,139,250,.40);
+  --blue: #93c5fd; --blue-soft: rgba(96,165,250,.17); --blue-ink: #dbeafe; --blue-line: rgba(96,165,250,.40);
+
+  /* --- biểu đồ (trắng/xám theo mẫu) --- */
+  --chart-1: rgba(255,255,255,.95); --chart-2: rgba(255,255,255,.78); --chart-3: rgba(255,255,255,.60);
+  --chart-4: rgba(255,255,255,.44); --chart-5: rgba(255,255,255,.30);
+  --chart-fill: rgba(255,255,255,.14); --chart-grid: rgba(255,255,255,.08);
+}
+
+/* ---------- nền & chữ toàn trang ---------- */
+html { background: var(--bg-deep); scrollbar-color: rgba(255,255,255,.22) transparent; scrollbar-width: thin; }
+body {
+  min-height: 100vh;
+  font-family: var(--font);
+  font-size: var(--fs);
+  font-weight: var(--fw);
+  line-height: 1.55;
+  color: var(--ink);
+  background-color: var(--bg);
+  background-image: var(--grad);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+  background-size: cover;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv11", "ss01";
+}
+h1, h2, h3, h4, h5 { color: var(--ink); letter-spacing: -.015em; }
+b, strong { font-weight: var(--fw-s); }
+hr { border: 0; border-top: 1px solid var(--line2); margin: 16px 0; }
+
+/* link: trắng, gạch chân mảnh mờ */
+a { color: var(--ink); text-decoration: underline; text-decoration-color: rgba(255,255,255,.35); text-underline-offset: 3px; text-decoration-thickness: 1px; transition: text-decoration-color .15s, color .15s; }
+a:hover { color: #fff; text-decoration-color: rgba(255,255,255,.85); }
+
+::selection { background: rgba(255,255,255,.28); color: #fff; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* thanh cuộn mảnh, trong suốt */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.30); background-clip: padding-box; border: 3px solid transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* ---------- vùng nội dung ---------- */
+main { padding: var(--gap) var(--gap) 48px; }
+main > section > .grid,
+main .grid { gap: var(--gap); }
+
+/* tiêu đề trang: h2 + pill mô tả */
+.ptitle { gap: 12px; margin: 0 0 var(--gap); align-items: center; }
+.ptitle h2 { font-size: var(--fs-h2); font-weight: var(--fw-s); letter-spacing: -.025em; line-height: 1.2; color: var(--ink); }
+.ptitle span {
+  color: var(--ink2);
+  background: var(--glass);
+  border: 1px solid var(--line);
+  padding: 3px 11px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-m);
+  line-height: 1.5;
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+}
+.ptitle span:empty { display: none; }
+
+/* ---------- tiện ích chữ ---------- */
+.mute { color: var(--mute); }
+.small { font-size: 12.5px; line-height: 1.5; }
+.pre { white-space: pre-wrap; }
+
+code {
+  font-family: var(--mono);
+  background: var(--glass3);
+  border: 1px solid var(--line2);
+  color: var(--ink);
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: .86em;
+}
+pre.code {
+  font-family: var(--mono);
+  background: rgba(0,0,0,.30);
+  border: 1px solid var(--line);
+  color: rgba(255,255,255,.88);
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  font-size: 12px;
+  line-height: 1.6;
+}
+pre.code code { background: none; border: 0; padding: 0; }
+
+/* ---------- thông báo trong trang ---------- */
+.alert {
+  --ac: var(--warn); --ac-soft: var(--warn-soft); --ac-line: var(--warn-line); --ac-ink: var(--warn-ink);
+  position: relative;
+  background: color-mix(in srgb, var(--ac) 10%, transparent);
+  border: 1px solid var(--ac-line);
+  border-left: 1px solid var(--ac-line);
+  color: var(--ink);
+  border-radius: var(--r-md);
+  padding: 11px 14px 11px 30px;
+  margin-bottom: 12px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+}
+.alert::before {               /* chấm màu đầu dòng thay cho viền trái dày */
+  content: ""; position: absolute; left: 13px; top: 18px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--ac); box-shadow: 0 0 0 3px var(--ac-soft);
+}
+.alert b { color: var(--ac-ink); }
+.alert a { color: #fff; text-decoration-color: rgba(255,255,255,.5); font-weight: var(--fw-m); }
+.alert.bad  { --ac: var(--bad);  --ac-soft: var(--bad-soft);  --ac-line: var(--bad-line);  --ac-ink: var(--bad-ink); }
+.alert.info { --ac: var(--info); --ac-soft: var(--info-soft); --ac-line: var(--info-line); --ac-ink: var(--info-ink); }
+.alert.need { --ac: var(--pink); --ac-soft: var(--pink-soft); --ac-line: var(--pink-line); --ac-ink: var(--pink-ink); }
+.alert.bad, .alert.info, .alert.need { background: color-mix(in srgb, var(--ac) 10%, transparent); border-color: var(--ac-line); color: var(--ink); }
+.alert.need::before { display: none; }          /* .need đã có biểu tượng ❓ trong chữ */
+.alert.need { padding-left: 14px; }
+
+/* ---------- toast góc dưới phải ---------- */
+.toast {
+  background: var(--pop);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 11px 16px;
+  font-size: 13.5px;
+  font-weight: var(--fw-m);
+  box-shadow: var(--sh2);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+}
+
+/* ---------- vòng quay chờ ---------- */
+.spin { border: 2px solid rgba(255,255,255,.22); border-top-color: #fff; }
+
+/* ---------- nội dung markdown ---------- */
+.md { line-height: 1.65; color: var(--ink2); }
+/* md() lùi cấp tiêu đề: "#" -> h2, "##" -> h3; .md.md để thắng ".card h3" của file thẻ */
+.md.md h1 { font-size: 18px; font-weight: var(--fw-s); color: var(--ink); letter-spacing: -.02em; }
+.md.md h2 { display: block; font-size: 16px; font-weight: var(--fw-s); color: var(--ink); letter-spacing: -.015em; margin: 18px 0 8px; padding-bottom: 7px; border-bottom: 1px solid var(--line2); }
+.md.md h3 { display: block; font-size: 14px; font-weight: var(--fw-s); color: var(--ink); letter-spacing: -.01em; margin: 14px 0 4px; }
+.md.md h4 { display: block; font-size: 13px; font-weight: var(--fw-s); color: var(--ink2); margin: 10px 0 4px; }
+.md.md h2::before, .md.md h3::before { display: none; }
+.md > :first-child { margin-top: 0; }
+.md b, .md strong { color: var(--ink); }
+.md li::marker, .rules li::marker { color: var(--mute2); }
+.md blockquote {
+  border-left: 2px solid rgba(255,255,255,.45);
+  background: var(--glass);
+  color: var(--ink2);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+.md table { border: 1px solid var(--line2); border-radius: var(--r-sm); border-collapse: separate; border-spacing: 0; overflow: hidden; }
+.md table td, .md table th { border-bottom: 1px solid var(--line2); }
+.md table th { background: var(--glass); color: var(--mute); }
+.md a { color: #fff; }
+
+/* ---------- responsive chung ---------- */
+@media (max-width: 1200px) {
+  :root { --gap: 20px; --pad: 20px; }
+}
+@media (max-width: 900px) {
+  :root { --gap: 16px; --pad: 16px; --fs-h2: 21px; }
+  main { padding: var(--gap); }
+  .ptitle { margin-bottom: 16px; }
+}
+@media (max-width: 560px) {
+  :root { --fs-h2: 19px; }
+  .toast { left: 12px; right: 12px; bottom: 12px; max-width: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  main section, .toast, .drawer, .modal { animation: none !important; transition: none !important; }
+}

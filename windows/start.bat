@@ -2,6 +2,7 @@
 chcp 65001 >nul
 title SocialHub
 cd /d "%~dp0.."
+set SOCIALHUB_SUPERVISED=1
 :loop
 echo [%date% %time%] Khoi dong SocialHub...
 .venv\Scripts\python.exe -m app.main

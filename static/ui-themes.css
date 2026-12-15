@@ -1,0 +1,140 @@
+/* =====================================================================
+   ui-themes.css — các TÔNG MÀU NỀN (đổi bằng nút bánh răng góc phải dưới).
+   Mỗi tông chỉ thay biến nền: --grad (gradient toàn trang), --bg, --bg-deep, --pop (nền popup),
+   --dt-option-bg (nền danh sách chọn). Tông mặc định "Xanh rêu" nằm trong ui-base.css.
+   Lựa chọn lưu ở trình duyệt (localStorage "sh_theme"), gắn vào <html data-theme="...">.
+   ===================================================================== */
+
+/* Xanh navy (giống ảnh mẫu: chàm sáng góc trên -> navy đậm) */
+html[data-theme="navy"] {
+  --bg: #1f2260; --bg-deep: #10123a; --pop: rgba(18,20,58,.94); --dt-option-bg: #1d2057;
+  --grad:
+    radial-gradient(ellipse 55% 50% at 22% 14%, rgba(88,92,196,.55) 0%, rgba(88,92,196,0) 72%),
+    radial-gradient(ellipse 46% 44% at 55% 55%, rgba(52,58,150,.45) 0%, rgba(52,58,150,0) 72%),
+    radial-gradient(ellipse 50% 60% at 95% 30%, rgba(14,16,56,.75) 0%, rgba(14,16,56,0) 72%),
+    linear-gradient(135deg, #2a2d78 0%, #24286c 35%, #1d205a 65%, #13153e 100%);
+}
+
+/* Đen (tối giản, vệt sáng trắng mờ) */
+html[data-theme="den"] {
+  --bg: #111113; --bg-deep: #09090b; --pop: rgba(16,16,18,.95); --dt-option-bg: #18181b;
+  --grad:
+    radial-gradient(ellipse 50% 45% at 75% -5%, rgba(255,255,255,.09) 0%, rgba(255,255,255,0) 70%),
+    radial-gradient(ellipse 45% 45% at 20% 105%, rgba(255,255,255,.05) 0%, rgba(255,255,255,0) 70%),
+    linear-gradient(135deg, #17171a 0%, #0f0f11 55%, #09090b 100%);
+}
+
+/* Tím (tím mận -> tím than) */
+html[data-theme="tim"] {
+  --bg: #3a1d5c; --bg-deep: #1a0d2e; --pop: rgba(36,18,58,.94); --dt-option-bg: #331a52;
+  --grad:
+    radial-gradient(ellipse 55% 50% at 24% 16%, rgba(150,80,210,.55) 0%, rgba(150,80,210,0) 72%),
+    radial-gradient(ellipse 46% 44% at 55% 58%, rgba(110,50,170,.42) 0%, rgba(110,50,170,0) 72%),
+    radial-gradient(ellipse 50% 60% at 95% 30%, rgba(30,10,52,.75) 0%, rgba(30,10,52,0) 72%),
+    linear-gradient(135deg, #4a2378 0%, #3d1d66 35%, #2c1450 65%, #1a0d2e 100%);
+}
+
+/* Xanh dương (xanh biển sâu) */
+html[data-theme="bien"] {
+  --bg: #0f3a62; --bg-deep: #071a2e; --pop: rgba(10,30,52,.94); --dt-option-bg: #0f3358;
+  --grad:
+    radial-gradient(ellipse 55% 50% at 24% 16%, rgba(40,130,210,.55) 0%, rgba(40,130,210,0) 72%),
+    radial-gradient(ellipse 46% 44% at 55% 58%, rgba(20,100,170,.42) 0%, rgba(20,100,170,0) 72%),
+    radial-gradient(ellipse 50% 60% at 95% 30%, rgba(5,20,40,.75) 0%, rgba(5,20,40,0) 72%),
+    linear-gradient(135deg, #154d80 0%, #124370 35%, #0c3054 65%, #071a2e 100%);
+}
+
+/* Xanh ngọc (teal) */
+html[data-theme="ngoc"] {
+  --bg: #0f4446; --bg-deep: #062224; --pop: rgba(8,38,40,.94); --dt-option-bg: #0e3d3f;
+  --grad:
+    radial-gradient(ellipse 55% 50% at 24% 16%, rgba(30,170,160,.50) 0%, rgba(30,170,160,0) 72%),
+    radial-gradient(ellipse 46% 44% at 55% 58%, rgba(16,120,120,.42) 0%, rgba(16,120,120,0) 72%),
+    radial-gradient(ellipse 50% 60% at 95% 30%, rgba(3,26,28,.75) 0%, rgba(3,26,28,0) 72%),
+    linear-gradient(135deg, #12605e 0%, #105352 35%, #0b3e40 65%, #062224 100%);
+}
+
+/* Hoàng hôn (đỏ đất -> tím) */
+html[data-theme="hoanghon"] {
+  --bg: #4c1f33; --bg-deep: #220d1f; --pop: rgba(44,16,32,.94); --dt-option-bg: #451c30;
+  --grad:
+    radial-gradient(ellipse 55% 50% at 22% 14%, rgba(214,104,70,.50) 0%, rgba(214,104,70,0) 72%),
+    radial-gradient(ellipse 46% 44% at 55% 58%, rgba(160,50,90,.42) 0%, rgba(160,50,90,0) 72%),
+    radial-gradient(ellipse 50% 60% at 95% 30%, rgba(40,12,44,.75) 0%, rgba(40,12,44,0) 72%),
+    linear-gradient(135deg, #6a2a2a 0%, #5e2238 35%, #431a3e 65%, #220d1f 100%);
+}
+
+/* Nâu cà phê */
+html[data-theme="nau"] {
+  --bg: #3f2a1a; --bg-deep: #1c130c; --pop: rgba(36,24,16,.95); --dt-option-bg: #3a2718;
+  --grad:
+    radial-gradient(ellipse 55% 50% at 22% 14%, rgba(176,120,64,.45) 0%, rgba(176,120,64,0) 72%),
+    radial-gradient(ellipse 46% 44% at 55% 58%, rgba(120,78,42,.40) 0%, rgba(120,78,42,0) 72%),
+    radial-gradient(ellipse 50% 60% at 95% 30%, rgba(28,18,10,.75) 0%, rgba(28,18,10,0) 72%),
+    linear-gradient(135deg, #5a3b22 0%, #4c321d 35%, #372414 65%, #1c130c 100%);
+}
+
+/* Hồng đêm */
+html[data-theme="hong"] {
+  --bg: #5a1d48; --bg-deep: #260b21; --pop: rgba(48,14,40,.94); --dt-option-bg: #501a41;
+  --grad:
+    radial-gradient(ellipse 55% 50% at 24% 16%, rgba(230,90,170,.45) 0%, rgba(230,90,170,0) 72%),
+    radial-gradient(ellipse 46% 44% at 55% 58%, rgba(170,50,130,.40) 0%, rgba(170,50,130,0) 72%),
+    radial-gradient(ellipse 50% 60% at 95% 30%, rgba(38,10,34,.75) 0%, rgba(38,10,34,0) 72%),
+    linear-gradient(135deg, #7a2860 0%, #66214f 35%, #48173c 65%, #260b21 100%);
+}
+
+/* danh sách chọn "Tôi là" theo tông */
+html[data-theme] #userBox select option { background: var(--dt-option-bg); }
+
+/* ---------- nút bánh răng nổi + nút trên thanh đầu ---------- */
+.theme-fab {
+  position: fixed; right: 24px; bottom: 24px; z-index: 19;
+  width: 48px; height: 48px; border-radius: 50%; border: 0; cursor: pointer;
+  background: #fff; color: #0a0a0a; display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 8px 28px rgba(0,0,0,.35); transition: transform .2s, box-shadow .2s;
+}
+.theme-fab:hover { transform: rotate(45deg); box-shadow: 0 10px 34px rgba(0,0,0,.45); }
+.theme-fab svg { width: 24px; height: 24px; }
+.toast { right: 88px; }
+@media (max-width: 900px) { .theme-fab { right: 14px; bottom: 14px; width: 44px; height: 44px; } .toast { right: 12px; bottom: 70px; } }
+
+header .icobtn {
+  width: 36px; height: 36px; border-radius: 50%; padding: 0; flex: 0 0 auto; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid transparent; color: var(--ink, #fafafa); transition: background .15s, border-color .15s;
+}
+header .icobtn:hover { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.16); }
+header .icobtn svg { width: 20px; height: 20px; }
+
+/* ---------- bảng tuỳ chỉnh (trượt từ phải) ---------- */
+.theme-panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 100vw); z-index: 32;
+  background: var(--pop); border-left: 1px solid var(--line, rgba(255,255,255,.15));
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  box-shadow: -20px 0 60px rgba(0,0,0,.45); display: flex; flex-direction: column;
+  transform: translateX(105%); transition: transform .25s ease;
+}
+.theme-panel.on { transform: none; }
+.theme-panel .tph { display: flex; align-items: center; gap: 10px; padding: 18px 20px; border-bottom: 1px solid var(--line2, rgba(255,255,255,.08)); }
+.theme-panel .tph b { flex: 1; font-size: 16px; font-weight: 600; }
+.theme-panel .tph button { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line, rgba(255,255,255,.15)); background: transparent; color: inherit; cursor: pointer; font-size: 14px; }
+.theme-panel .tpb { padding: 18px 20px; overflow-y: auto; }
+.theme-panel h5 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.theme-panel .tpb > p { margin: 0 0 14px; font-size: 12.5px; color: var(--mute, rgba(255,255,255,.64)); }
+.theme-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.theme-sw { border: 0; background: none; padding: 0; cursor: pointer; color: inherit; font: inherit; text-align: center; }
+.theme-sw i {
+  display: block; height: 64px; border-radius: 12px; border: 2px solid rgba(255,255,255,.14); position: relative;
+  transition: border-color .15s, transform .15s;
+}
+.theme-sw:hover i { border-color: rgba(255,255,255,.4); transform: translateY(-2px); }
+.theme-sw.on i { border-color: #fff; }
+.theme-sw.on i::after {
+  content: "✓"; position: absolute; right: 6px; top: 6px; width: 20px; height: 20px; border-radius: 50%;
+  background: #fff; color: #0a0a0a; font-size: 12px; font-weight: 700; font-style: normal;
+  display: flex; align-items: center; justify-content: center;
+}
+.theme-sw span { display: block; font-size: 12px; margin-top: 6px; color: var(--mute, rgba(255,255,255,.7)); }
+.theme-sw.on span { color: #fff; font-weight: 600; }
+.theme-shade { position: fixed; inset: 0; z-index: 31; background: rgba(0,0,0,.35); }
