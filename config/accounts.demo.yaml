@@ -1,8 +1,9 @@
 # Dữ liệu GIẢ để chạy thử: 3 dự án, mỗi dự án vài kênh. `demo: true` = số liệu giả lập.
-# Thông tin & quy tắc mỗi dự án: knowledge/<id>.md (sửa được ở tab Dự án).
+# Thông tin & quy tắc dự án giả: config/demo/<id>.md (dự án thật: knowledge/<id>.md).
 # Khi dùng thật: xóa `demo: true` và điền thông tin kênh (xem accounts.example.yaml).
 brands:
   - id: caphe_moc
+    knowledge_file: config/demo/caphe_moc.md
     name: "Cà phê Mộc"
     language: vi
     accounts:
@@ -11,6 +12,7 @@ brands:
       tiktok: {demo: true, handle: "@caphemoc"}
 
   - id: lam_fashion
+    knowledge_file: config/demo/lam_fashion.md
     name: "Lam Fashion"
     language: vi
     accounts:
@@ -20,6 +22,7 @@ brands:
       youtube: {demo: true, handle: "Lam Fashion TV"}
 
   - id: saomai_english
+    knowledge_file: config/demo/saomai_english.md
     name: "Anh ngữ Sao Mai"
     language: vi
     accounts:

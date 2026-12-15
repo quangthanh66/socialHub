@@ -308,6 +308,7 @@
 
   <!-- TỔNG QUAN -->
   <section id="tab-overview" class="hidden">
+    <div id="welcome"></div>
     <div id="ovAlerts"></div>
     <div class="grid g4" id="kpis"></div>
     <div class="grid g2" style="margin-top:16px">
@@ -783,7 +784,19 @@ async function loadAgency(){
 }
 
 // ---------------- tổng quan ----------------
+function renderWelcome(){
+  const el = $('#welcome'); if (!el) return;
+  if (BRANDS.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="card" style="margin-bottom:16px"><h3>Bắt đầu: thêm dự án thật</h3>
+    <ol style="margin:6px 0 0;padding-left:20px;line-height:1.9">
+      <li>Nhờ AI đang làm dự án đóng gói theo mẫu: <button class="b sm" onclick="copyAiPrompt()">Sao chép prompt cho AI</button> (hoặc <a href="/static/du_an_mau.md" download="du_an_mau.md">tải file mẫu .md</a> tự điền).</li>
+      <li>Bấm <button class="b p sm" onclick="pickProjectFile()">📦 Import dự án (.md / .zip)</button>, kiểm tra bảng thông tin rồi Xác nhận. Lặp lại cho từng dự án.</li>
+      <li>Thêm thành viên ở <a href="#settings" onclick="showTab('settings')">Cài đặt → Thành viên</a> (tên + kỹ năng) để Claude giao việc đúng người.</li>
+      <li>Máy nhân viên: lấy lệnh kết nối Claude ở <a href="#settings" onclick="showTab('settings')">Cài đặt → Kết nối Claude</a>.</li>
+    </ol></div>`;
+}
 async function loadOverview(){
+  renderWelcome();
   const d = await api('/api/overview?' + bq());
   const ts = d.tasks_by_status, cw = d.contents_week;
   const planned = Object.entries(cw).filter(([k]) => k!=='cancelled').reduce((a,[,v])=>a+v,0);
