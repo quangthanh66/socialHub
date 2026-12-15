@@ -1,4 +1,4 @@
-"""SQLite: lưu bài đăng, hộp thư, số liệu, nhật ký."""
+"""SQLite: chiến dịch, công việc, lịch nội dung, số liệu, yêu cầu Claude, thành viên, lịch sử, nhật ký."""
 import json
 import sqlite3
 import threading
@@ -10,49 +10,139 @@ from .config import DB_PATH
 _lock = threading.RLock()
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS posts (
+CREATE TABLE IF NOT EXISTS campaigns (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    caption TEXT NOT NULL,
-    title TEXT,
-    media_url TEXT,
-    media_path TEXT,
-    scheduled_at TEXT,            -- ISO UTC
-    status TEXT NOT NULL DEFAULT 'scheduled',  -- draft|scheduled|published|partial|failed|cancelled
+    name TEXT NOT NULL,
+    brand_id TEXT,
+    goal TEXT,
+    start_date TEXT,               -- YYYY-MM-DD
+    end_date TEXT,
+    status TEXT NOT NULL DEFAULT 'active',   -- active|paused|done
     created_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS post_targets (
+CREATE TABLE IF NOT EXISTS tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
-    account_key TEXT NOT NULL,     -- brand_id:platform
-    status TEXT NOT NULL DEFAULT 'scheduled',  -- draft|scheduled|publishing|published|failed|cancelled
-    external_id TEXT,
-    error TEXT,
-    published_at TEXT
+    title TEXT NOT NULL,
+    description TEXT,
+    campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+    brand_id TEXT,
+    account_key TEXT,              -- brand:platform, không bắt buộc
+    assignee TEXT,
+    due_date TEXT,                 -- YYYY-MM-DD
+    priority TEXT NOT NULL DEFAULT 'normal', -- low|normal|high
+    status TEXT NOT NULL DEFAULT 'todo',     -- todo|doing|review|done
+    created_by TEXT,               -- tên người hoặc 'claude'
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS interactions (
+CREATE TABLE IF NOT EXISTS contents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_key TEXT NOT NULL,
-    kind TEXT NOT NULL,            -- comment|message
-    external_id TEXT NOT NULL,
-    thread_id TEXT,                -- id bài viết / hội thoại / comment cha
-    author TEXT,
-    author_id TEXT,
-    text TEXT,
-    created_at TEXT,
-    status TEXT NOT NULL DEFAULT 'new', -- new|auto_replied|escalated|ignored|replied|seen_initial|error
-    ai_reply TEXT,
-    ai_reason TEXT,
-    final_reply TEXT,
-    replied_at TEXT,
-    fetched_at TEXT NOT NULL,
-    UNIQUE(account_key, external_id)
+    title TEXT NOT NULL,
+    brief TEXT,                    -- ý tưởng / yêu cầu
+    caption TEXT,                  -- nội dung dự kiến
+    brand_id TEXT,                 -- dự án
+    account_key TEXT,              -- kênh sẽ đăng
+    campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+    assignee TEXT,
+    planned_at TEXT,               -- giờ Việt Nam, dạng YYYY-MM-DDTHH:MM
+    status TEXT NOT NULL DEFAULT 'idea',     -- idea|drafting|ready|posted|cancelled
+    post_url TEXT,                 -- link bài sau khi người đăng tay
+    posted_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS stats (
     account_key TEXT NOT NULL,
     day TEXT NOT NULL,
     metric TEXT NOT NULL,
     value REAL,
+    source TEXT,                   -- api|manual|browser|csv|demo
     PRIMARY KEY (account_key, day, metric)
+);
+CREATE TABLE IF NOT EXISTS requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id TEXT,
+    text TEXT NOT NULL,            -- yêu cầu người dùng gõ
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending|processing|done|error
+    result TEXT,                   -- tóm tắt Claude trả về / lỗi
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    skills TEXT,                   -- vd "thiết kế, quay dựng"
+    brands TEXT NOT NULL DEFAULT '*',        -- '*' = mọi dự án, hoặc "a,b"
+    role TEXT NOT NULL DEFAULT 'staff',      -- manager|staff
+    password_hash TEXT,            -- có mật khẩu ở bất kỳ ai => bật đăng nhập
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    member_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_type TEXT NOT NULL,       -- task|content|campaign|request
+    item_id INTEGER NOT NULL,
+    brand_id TEXT,
+    actor TEXT,
+    kind TEXT NOT NULL,            -- comment|change|create|delete|restore
+    text TEXT,
+    link TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_activity_item ON activity(item_type, item_id);
+CREATE TABLE IF NOT EXISTS templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id TEXT,                 -- NULL = dùng chung
+    title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'plan',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'plan',
+    freq TEXT NOT NULL DEFAULT 'weekly',     -- daily|weekly|monthly
+    weekday INTEGER,               -- 0=Thứ Hai
+    monthday INTEGER,
+    time TEXT NOT NULL DEFAULT '08:00',      -- giờ VN
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run TEXT,                 -- YYYY-MM-DD (giờ VN)
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS facts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id TEXT NOT NULL,
+    label TEXT NOT NULL,           -- vd "Ưu đãi Noel"
+    value TEXT NOT NULL,           -- vd "Mua 2 tặng 1 latte, cả 2 chi nhánh"
+    valid_from TEXT,
+    valid_to TEXT,
+    confirmed_by TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knowledge_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    saved_by TEXT,
+    saved_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS credentials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id TEXT NOT NULL,
+    account_key TEXT NOT NULL UNIQUE,
+    username TEXT,
+    password_enc TEXT,
+    note TEXT,
+    updated_by TEXT,
+    updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
@@ -64,8 +154,8 @@ CREATE TABLE IF NOT EXISTS logs (
     level TEXT NOT NULL,
     message TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_targets_status ON post_targets(status);
-CREATE INDEX IF NOT EXISTS idx_inter_status ON interactions(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE INDEX IF NOT EXISTS idx_contents_planned ON contents(planned_at);
 """
 
 
@@ -84,11 +174,39 @@ def _connect():
 _conn = None
 
 
+NEW_COLUMNS = {
+    "contents": ["brand_id TEXT", "request_id INTEGER", "link TEXT", "approved_by TEXT", "approved_at TEXT",
+                 "checklist TEXT", "deleted_at TEXT", "deleted_by TEXT",
+                 "views REAL", "reach REAL", "likes REAL", "comments REAL", "shares REAL", "saves REAL",
+                 "stats_at TEXT", "stats_source TEXT"],
+    "tasks": ["request_id INTEGER", "content_id INTEGER", "result TEXT", "link TEXT",
+              "deleted_at TEXT", "deleted_by TEXT"],
+    "campaigns": ["request_id INTEGER", "kpis TEXT", "deleted_at TEXT", "deleted_by TEXT"],
+    "requests": ["qa TEXT DEFAULT '[]'", "kind TEXT DEFAULT 'plan'", "target_type TEXT", "target_id INTEGER", "parent_id INTEGER",
+                 "requested_by TEXT", "preview INTEGER DEFAULT 0", "schedule_id INTEGER",
+                 "cost_usd REAL", "duration_ms INTEGER"],
+}
+
+
+def _migrate(c):
+    """Thêm cột mới cho DB tạo từ bản cũ."""
+    for t, defs in NEW_COLUMNS.items():
+        have = [r[1] for r in c.execute(f"PRAGMA table_info({t})")]
+        for d in defs:
+            if d.split()[0] not in have:
+                c.execute(f"ALTER TABLE {t} ADD COLUMN {d}")
+                if t == "contents" and d.startswith("brand_id"):
+                    c.execute("UPDATE contents SET brand_id = substr(account_key, 1, instr(account_key, ':') - 1) "
+                              "WHERE account_key LIKE '%:%'")
+    c.commit()
+
+
 def conn():
     global _conn
     if _conn is None:
         _conn = _connect()
         _conn.executescript(SCHEMA)
+        _migrate(_conn)
     return _conn
 
 
@@ -124,7 +242,6 @@ def log(level, message):
     print(f"[{level}] {message}", flush=True)
     try:
         execute("INSERT INTO logs(ts, level, message) VALUES (?,?,?)", (now_iso(), level, str(message)[:2000]))
-        # giữ tối đa 5000 dòng log
         execute("DELETE FROM logs WHERE id < (SELECT MAX(id) - 5000 FROM logs)")
     except Exception:
         pass
@@ -143,3 +260,9 @@ def kv_get(key, default=None):
 def kv_set(key, value):
     execute("INSERT INTO kv(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (key, json.dumps(value, ensure_ascii=False)))
+
+
+def save_stat(account_key, day, metric, value, source):
+    execute("INSERT INTO stats(account_key, day, metric, value, source) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(account_key, day, metric) DO UPDATE SET value=excluded.value, source=excluded.source",
+            (account_key, day, metric, float(value), source))

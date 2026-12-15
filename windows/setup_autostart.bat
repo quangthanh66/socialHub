@@ -2,7 +2,7 @@
 chcp 65001 >nul
 REM Chay file nay bang quyen Administrator (chuot phai > Run as administrator)
 cd /d "%~dp0"
-schtasks /create /tn "SocialHub" /tr "\"%~dp0start.bat\"" /sc onlogon /rl highest /f
+schtasks /create /tn "SocialHub" /tr "\"%~dp0start.bat\"" /sc onlogon /f
 REM Khong cho may ngu / tat o cung khi cam dien
 powercfg /change standby-timeout-ac 0
 powercfg /change hibernate-timeout-ac 0

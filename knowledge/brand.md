@@ -1,20 +1,24 @@
-# Kiến thức cho Claude khi trả lời khách
+# Kiến thức thương hiệu (Claude đọc trước khi làm việc marketing)
 
-> Điền thông tin THẬT của thương hiệu vào đây. Claude chỉ trả lời được những gì có trong file này;
-> câu nào không có thông tin sẽ được chuyển cho nhân viên.
+> Điền thông tin THẬT của thương hiệu. Claude dùng file này khi lên ý tưởng, viết brief/caption, phân tích số liệu.
 > Mỗi brand có thể dùng một file riêng, khai báo qua `knowledge_file` trong `config/accounts.yaml`.
 
 ## Giới thiệu
 - Tên thương hiệu, website: (mô tả ngắn sản phẩm/dịch vụ)
+- Khách hàng mục tiêu: (độ tuổi, nhu cầu, nỗi đau)
 
-## Câu hỏi thường gặp
-- Sản phẩm/dịch vụ phù hợp với ai? → (điền câu trả lời)
-- Giá bao nhiêu? → (điền giá + link trang giá, hoặc ghi "chuyển nhân viên")
-- Thanh toán thế nào? → (điền)
+## Kênh & tuyến nội dung
+- Facebook: (tuyến nội dung, tần suất)
+- Instagram: (...)
+- YouTube: (...)
+- TikTok: (...)
 
 ## Giọng văn
-- Thân thiện, xưng "mình", gọi khách là "bạn".
-- Kết thúc bằng lời mời ghé website khi phù hợp.
+- (Ví dụ: thân thiện, xưng "mình", gọi khách là "bạn"; câu ngắn; có hook ở câu đầu)
 
-## Luôn chuyển cho nhân viên
-- Hoàn tiền, lỗi thanh toán, khiếu nại, hợp tác quảng cáo.
+## Mục tiêu hiện tại
+- (Ví dụ: +1.000 follower TikTok/tháng, 3 video/tuần)
+
+## Điều cần tránh
+- Không tự đưa giá, mã giảm giá, khuyến mãi khi chưa được duyệt.
+- (Từ ngữ, chủ đề nhạy cảm cần tránh)

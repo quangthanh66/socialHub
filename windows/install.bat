@@ -10,5 +10,5 @@ pip install -r requirements.txt || (echo Cai thu vien loi & pause & exit /b 1)
 if not exist .env copy .env.example .env >nul
 if not exist config\accounts.yaml copy config\accounts.demo.yaml config\accounts.yaml >nul
 echo.
-echo Xong! Mo file .env de dien ANTHROPIC_API_KEY, roi chay windows\start.bat
+echo Xong! Chay windows\start.bat roi mo http://localhost:8800
 pause

@@ -1,34 +1,28 @@
-# Đổi tên thành accounts.yaml. File này chứa token, KHÔNG gửi cho ai.
-# Mỗi brand = 1 thương hiệu/kênh (ví dụ cùng một thương hiệu nhưng tách kênh tiếng Việt, tiếng Anh...)
-# Chỉ khai báo nền tảng nào brand đó có.
+# Đổi tên thành accounts.yaml. File này có thể chứa token, KHÔNG gửi cho ai.
+# Mỗi brand = 1 dự án (hiện ở header của tool). Chỉ khai báo kênh mà dự án đó có.
+#
+# SocialHub CHỈ ĐỌC số liệu, không đăng bài, không trả lời khách.
+# - Kênh có khai báo API (page_token / client_secret_file): tool tự lấy số liệu mỗi giờ.
+# - Kênh để trống {} hoặc chỉ có handle: số liệu nhập tay, import CSV, hoặc Claude đọc qua trình duyệt rồi ghi vào.
+# - Thêm `demo: true` vào một kênh để dùng số liệu giả (chạy thử).
 
 brands:
-  - id: demo
-    name: "Demo (xóa khi đã có tài khoản thật)"
-    language: vi
-    knowledge_file: knowledge/brand.md
-    accounts:
-      demo: {}
-
   - id: mybrand_vi
     name: "Thương hiệu A - Việt Nam"
     language: vi
     knowledge_file: knowledge/brand.md
     accounts:
       facebook:
-        page_id: "123456789"
-        page_token: "EAAG..."            # Page access token dài hạn
+        handle: "facebook.com/thuonghieuA"   # để Claude biết trang nào cần đọc khi dùng trình duyệt
+        page_id: "123456789"                 # bỏ page_id + page_token nếu không dùng API
+        page_token: "EAAG..."                # Page access token (chỉ cần quyền đọc)
       instagram:
-        ig_user_id: "178414..."          # Instagram Business account id
-        page_id: "123456789"             # Page Facebook liên kết với IG (để đọc tin nhắn IG)
+        handle: "@thuonghieuA"
+        ig_user_id: "178414..."              # Instagram Business account id
         page_token: "EAAG..."
       youtube:
-        client_secret_file: config/youtube_client_secret.json
+        handle: "@thuonghieuA"
+        client_secret_file: config/youtube_client_secret.json   # bỏ dòng này nếu không dùng API
         token_file: data/youtube_mybrand_vi.json
-        privacy: public                  # public | unlisted | private
       tiktok:
-        client_key: "aw..."
-        client_secret: "..."
-        access_token: "act...."
-        refresh_token: "rft...."
-        privacy_level: PUBLIC_TO_EVERYONE
+        handle: "@thuonghieuA"               # TikTok: nhập tay / CSV / Claude đọc qua trình duyệt

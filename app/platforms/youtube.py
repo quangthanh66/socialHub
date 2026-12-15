@@ -1,13 +1,10 @@
-"""YouTube Data API v3 (OAuth). Chạy `python -m app.auth_youtube <brand_id>` một lần để đăng nhập."""
-from pathlib import Path
-
+"""YouTube Data API v3: CHỈ ĐỌC số liệu kênh (quyền youtube.readonly).
+Chạy `windows\\youtube_login.bat` (python -m app.auth_youtube <brand_id>) một lần để đăng nhập.
+Lưu ý: app Google ở chế độ Testing thì token hết hạn sau 7 ngày, phải đăng nhập lại."""
 from ..config import BASE_DIR
-from .base import Adapter, PlatformError, is_video
+from .base import Adapter, PlatformError
 
-SCOPES = [
-    "https://www.googleapis.com/auth/youtube.upload",
-    "https://www.googleapis.com/auth/youtube.force-ssl",
-]
+SCOPES = ["https://www.googleapis.com/auth/youtube.readonly"]
 
 
 def token_path(brand_id, cfg):
@@ -23,11 +20,15 @@ def get_credentials(brand_id, cfg, interactive=False):
     if tp.exists():
         creds = Credentials.from_authorized_user_file(str(tp), SCOPES)
     if creds and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
-        tp.write_text(creds.to_json(), encoding="utf-8")
+        try:
+            creds.refresh(Request())
+            tp.write_text(creds.to_json(), encoding="utf-8")
+        except Exception:
+            creds = None
     if not creds or not creds.valid:
         if not interactive:
-            raise PlatformError(f"YouTube chưa đăng nhập. Chạy: python -m app.auth_youtube {brand_id}")
+            raise PlatformError(f"YouTube chưa đăng nhập hoặc token hết hạn. Chạy windows\\youtube_login.bat "
+                                f"với brand {brand_id}")
         from google_auth_oauthlib.flow import InstalledAppFlow
         secret = BASE_DIR / cfg.get("client_secret_file", "config/youtube_client_secret.json")
         flow = InstalledAppFlow.from_client_secrets_file(str(secret), SCOPES)
@@ -38,68 +39,14 @@ def get_credentials(brand_id, cfg, interactive=False):
 
 class YouTubeAdapter(Adapter):
     platform = "youtube"
-    can_comments = True
-
-    def __init__(self, brand, cfg):
-        super().__init__(brand, cfg)
-        self._yt = None
-        self._channel_id = None
 
     @property
-    def yt(self):
-        if self._yt is None:
-            from googleapiclient.discovery import build
-            self._yt = build("youtube", "v3", credentials=get_credentials(self.brand["id"], self.cfg),
-                             cache_discovery=False)
-        return self._yt
-
-    @property
-    def channel_id(self):
-        if self._channel_id is None:
-            r = self.yt.channels().list(part="id", mine=True).execute()
-            self._channel_id = r["items"][0]["id"]
-        return self._channel_id
-
-    def publish(self, post):
-        from googleapiclient.http import MediaFileUpload
-        path = post.get("media_path")
-        if not path or not is_video(post):
-            raise PlatformError("YouTube cần file video trên máy (media_path)")
-        title = (post.get("title") or post["caption"].split("\n")[0])[:100]
-        body = {
-            "snippet": {"title": title, "description": post["caption"][:5000]},
-            "status": {"privacyStatus": self.cfg.get("privacy", "public"),
-                       "selfDeclaredMadeForKids": False},
-        }
-        media = MediaFileUpload(str(Path(path)), chunksize=8 * 1024 * 1024, resumable=True)
-        req = self.yt.videos().insert(part="snippet,status", body=body, media_body=media)
-        resp = None
-        while resp is None:
-            _, resp = req.next_chunk()
-        return resp["id"]
-
-    def fetch_comments(self):
-        r = self.yt.commentThreads().list(part="snippet", allThreadsRelatedToChannelId=self.channel_id,
-                                          maxResults=30, order="time", textFormat="plainText").execute()
-        items = []
-        for t in r.get("items", []):
-            top = t["snippet"]["topLevelComment"]["snippet"]
-            author_ch = (top.get("authorChannelId") or {}).get("value")
-            if author_ch == self.channel_id:
-                continue
-            items.append({
-                "external_id": t["id"], "thread_id": t["id"],
-                "author": top.get("authorDisplayName", ""), "author_id": author_ch,
-                "text": top.get("textDisplay", ""), "created_at": top.get("publishedAt"),
-            })
-        return items
-
-    def reply_comment(self, item, text):
-        self.yt.comments().insert(part="snippet", body={
-            "snippet": {"parentId": item["thread_id"], "textOriginal": text}}).execute()
+    def uses_api(self):
+        return bool(self.cfg.get("client_secret_file"))
 
     def fetch_stats(self):
-        r = self.yt.channels().list(part="statistics", mine=True).execute()
-        s = r["items"][0]["statistics"]
+        from googleapiclient.discovery import build
+        yt = build("youtube", "v3", credentials=get_credentials(self.brand["id"], self.cfg), cache_discovery=False)
+        s = yt.channels().list(part="statistics", mine=True).execute()["items"][0]["statistics"]
         return {"followers": int(s.get("subscriberCount", 0)), "views_total": int(s.get("viewCount", 0)),
                 "media_count": int(s.get("videoCount", 0))}

@@ -1,12 +1,4 @@
-"""Giao diện chung cho mọi nền tảng."""
-from pathlib import Path
-
-VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".avi"}
-
-
-def is_video(post):
-    src = post.get("media_path") or post.get("media_url") or ""
-    return Path(src.split("?")[0]).suffix.lower() in VIDEO_EXT
+"""Giao diện chung cho mọi nền tảng. SocialHub chỉ ĐỌC số liệu, không đăng bài, không tương tác."""
 
 
 class PlatformError(Exception):
@@ -15,36 +7,20 @@ class PlatformError(Exception):
 
 class Adapter:
     platform = "base"
-    can_publish = True
-    can_comments = False
-    can_messages = False
 
     def __init__(self, brand, cfg):
         self.brand = brand
         self.cfg = cfg
         self.account_key = f"{brand['id']}:{self.platform}"
 
-    # --- Đăng bài: trả về id bài trên nền tảng ---
-    def publish(self, post):
-        raise PlatformError(f"{self.platform} chưa hỗ trợ đăng bài")
+    @property
+    def uses_api(self):
+        """True nếu tài khoản có cấu hình API để tool tự lấy số liệu.
+        False = số liệu nhập tay, import CSV hoặc do Claude đọc qua trình duyệt rồi ghi vào."""
+        return False
 
-    # --- Comment ---
-    def fetch_comments(self):
-        """Trả về list dict: external_id, thread_id, author, author_id, text, created_at"""
-        return []
-
-    def reply_comment(self, item, text):
-        raise PlatformError(f"{self.platform} chưa hỗ trợ trả lời comment")
-
-    # --- Tin nhắn ---
-    def fetch_messages(self):
-        return []
-
-    def send_message(self, item, text):
-        raise PlatformError(f"{self.platform} chưa hỗ trợ gửi tin nhắn")
-
-    # --- Số liệu: dict metric -> số ---
     def fetch_stats(self):
+        """dict metric -> số. Chỉ gọi khi uses_api = True."""
         return {}
 
     def info(self):
@@ -53,7 +29,15 @@ class Adapter:
             "brand_id": self.brand["id"],
             "brand_name": self.brand["name"],
             "platform": self.platform,
-            "can_publish": self.can_publish,
-            "can_comments": self.can_comments,
-            "can_messages": self.can_messages,
+            "handle": self.cfg.get("handle", ""),
+            "url": self.cfg.get("url", ""),
+            "stats_source": "api" if self.uses_api else "manual",
         }
+
+
+class ManualAdapter(Adapter):
+    """Nền tảng không lấy số liệu qua API (ví dụ TikTok)."""
+
+    def __init__(self, brand, cfg, platform):
+        self.platform = platform
+        super().__init__(brand, cfg)

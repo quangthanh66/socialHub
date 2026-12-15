@@ -1,0 +1,263 @@
+"""Xử lý "yêu cầu" bằng Claude Code chạy nền (lệnh `claude -p`), dùng gói Claude của người dùng, không cần API key.
+
+Loại yêu cầu (requests.kind):
+- plan     : lập kế hoạch -> tạo chiến dịch/việc/bài (preview=1: chỉ đề xuất, chưa tạo)
+- item     : làm một việc/bài cụ thể (viết caption, kịch bản, brief...) và ghi kết quả vào chính mục đó
+- followup : góp ý tiếp cho một yêu cầu đã xong -> sửa/dời/bỏ các mục yêu cầu đó đã tạo
+- report   : báo cáo & phân tích -> viết báo cáo, không tạo mục
+- free     : việc lẻ / hỏi đáp
+
+An toàn: Claude chỉ có các công cụ MCP socialhub (--tools "" tắt Bash/Edit...), mỗi lần chạy dùng một token tạm
+bị khóa vào đúng dự án + yêu cầu (server từ chối ghi sang dự án khác), không có công cụ xóa vĩnh viễn.
+"""
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+from datetime import datetime, timedelta, timezone
+
+from . import auth
+from .config import BASE_DIR, DATA_DIR, PORT, get_brand
+from .db import execute, log, now_iso, one, query
+
+CLAUDE_CMD = os.getenv("CLAUDE_CMD", "claude")
+CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "")            # bỏ trống = model mặc định của Claude Code
+CLAUDE_TIMEOUT = int(os.getenv("CLAUDE_TIMEOUT_SECONDS", "900"))
+MAX_ITEMS = int(os.getenv("CLAUDE_MAX_ITEMS", "40"))
+DAILY_LIMIT = int(os.getenv("CLAUDE_DAILY_LIMIT", "60"))  # số lần chạy tối đa mỗi ngày (0 = không giới hạn)
+
+_q = queue.Queue()
+_started = False
+WEEKDAYS = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
+
+
+def claude_path():
+    return shutil.which(CLAUDE_CMD)
+
+
+def daily_status():
+    since = datetime.now(timezone(timedelta(hours=7))).replace(hour=0, minute=0, second=0).astimezone(timezone.utc)
+    n = one("SELECT COUNT(*) n FROM requests WHERE status IN ('processing','need_info','done','error') AND updated_at >= ? "
+            "AND cost_usd IS NOT NULL", (since.replace(microsecond=0).isoformat(),))["n"]
+    return {"used": n, "limit": DAILY_LIMIT}
+
+
+def _mcp_config():
+    # Không ghi token/mật khẩu vào file: MCP server con nhận qua biến môi trường kế thừa từ tiến trình claude.
+    cfg = {"mcpServers": {"socialhub": {"command": sys.executable, "args": [str(BASE_DIR / "mcp_server.py")]}}}
+    p = DATA_DIR / "claude_runner_mcp.json"
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    return p
+
+
+def _now_line():
+    now = datetime.now(timezone(timedelta(hours=7)))
+    return f"Bây giờ là {now:%H:%M} {WEEKDAYS[now.weekday()]} ngày {now:%Y-%m-%d} (giờ Việt Nam)."
+
+
+COMMON = """Bạn là trưởng nhóm marketing, làm việc trong SocialHub qua các công cụ MCP "socialhub".
+{now}
+Dự án: "{name}" (brand_id="{bid}"). Chỉ làm việc trong dự án này.
+Luôn đọc trước: get_brand_knowledge("{bid}") — gồm quy tắc thương hiệu, "thông tin đã chốt" (facts: giá, ưu đãi,
+lịch... còn hiệu lực) và danh sách thành viên kèm kỹ năng.
+- Giá, ưu đãi, điều kiện, ngày giờ sự kiện: CHỈ lấy từ facts hoặc từ câu trả lời trong "Trao đổi bổ sung" của người
+  yêu cầu (khi dùng số từ câu trả lời, nhắc trong summary: "quản lý nên thêm vào Thông tin đã chốt"). Không có thì để
+  chỗ trống dạng [cần chốt: ...].
+- Nếu phần quy tắc thương hiệu còn trống: chỉ viết brief/khung caption, đánh dấu [cần thông tin thương hiệu].
+- Giao việc (assignee) CHỈ cho thành viên có trong danh sách, theo kỹ năng, cân khối lượng việc (list_members).
+- Không dùng từ ngữ tuyệt đối/khó chứng minh theo luật quảng cáo (nhất, số 1, duy nhất, 100%, cam kết...).
+- SocialHub không đăng bài. Bạn không được đặt bài sang "ready"/"posted" hay việc sang "done" (người duyệt làm).
+- Mọi mục tạo/sửa phải truyền request_id={root}.
+- HỎI BỔ SUNG khi cần: sau khi đọc thông tin dự án, nếu yêu cầu thiếu dữ kiện QUAN TRỌNG mà giả định sai sẽ phải làm lại
+  nhiều (vd: không rõ làm cho sản phẩm/chương trình/sự kiện nào; chương trình khuyến mãi mà facts chưa có mức ưu đãi,
+  thời gian, điều kiện; không rõ khoảng thời gian hay kênh khi điều đó thay đổi hẳn kế hoạch; yêu cầu mơ hồ kiểu
+  "làm gì đó cho Tết"), thì KHÔNG tạo/sửa mục nào, gọi ask_clarification(request_id={rid}, questions=...):
+  1-4 câu hỏi ngắn, đánh số, mỗi câu có gợi ý lựa chọn hoặc giá trị mặc định (vd "Mặc định: 2 tuần từ thứ Hai tới").
+  Sau đó DỪNG, không gọi finish_request. Chi tiết nhỏ (giờ đăng, số bài/kênh, người phụ trách...) thì tự giả định hợp
+  lý và ghi rõ trong summary, không hỏi. Đã có phần "Trao đổi bổ sung" thì dùng câu trả lời đó và làm tiếp; chỉ hỏi
+  lại nếu câu trả lời vẫn thiếu điều cốt lõi.
+- Xong việc thì BẮT BUỘC gọi finish_request(request_id={rid}, summary=...) — tóm tắt tiếng Việt ngắn gọn, dễ hiểu."""
+
+KIND_PROMPTS = {
+    "plan": """YÊU CẦU #{rid} (lập kế hoạch):
+<yeu_cau>
+{text}
+</yeu_cau>
+Cách làm:
+1. Đọc hiện trạng: list_accounts (kênh của dự án), list_campaigns, list_tasks, list_content_plan (từ hôm nay),
+   get_post_performance (bài nào/giờ nào/định dạng nào hiệu quả 30 ngày qua) để học từ kết quả cũ, tránh trùng lịch.
+2. Tự phân tích: mục tiêu, khoảng thời gian, kênh, khối lượng, người phụ trách. Thiếu điều cốt lõi thì hỏi bổ sung
+   (xem quy tắc HỎI BỔ SUNG); thiếu chi tiết nhỏ thì giả định hợp lý và ghi rõ.
+{preview_rule}""",
+    "plan_create": """3. Đợt có thời hạn thì tạo 1 chiến dịch (create_campaign) kèm KPI đo được nếu yêu cầu có mục tiêu
+   (kpis: followers_gain / posts / post_views / post_engagement).
+4. Mỗi bài = create_content: planned_at 'YYYY-MM-DDTHH:MM', account_key đúng kênh, brief (ý tưởng, định dạng), caption gợi ý,
+   status "drafting", checklist các việc cần xác nhận theo quy tắc dự án (vd "Ảnh thật tại quán").
+   Việc chuẩn bị = create_task với content_id của bài đó, due_date trước ngày đăng 1-3 ngày, assignee theo kỹ năng.
+   Rải đều, tối đa 2 bài/kênh/ngày, không xếp vào quá khứ. Tối đa {max_items} mục. Không xóa gì.
+5. Summary: hiểu yêu cầu thế nào, đã tạo gì (số chiến dịch/việc/bài, khoảng ngày), giả định, gợi ý.""",
+    "plan_preview": """3. CHẾ ĐỘ XEM TRƯỚC: KHÔNG tạo/sửa mục nào. Viết kế hoạch đề xuất vào summary dạng danh sách:
+   chiến dịch (nếu có, kèm KPI), từng bài (ngày giờ, kênh, ý tưởng), từng việc (người, hạn), giả định.
+   Người dùng sẽ bấm "Áp dụng" để bạn tạo đúng như đề xuất ở lượt sau.""",
+    "item": """YÊU CẦU #{rid}: làm {target_label} #{target_id}.
+Ghi chú thêm của người nhờ: <ghi_chu>{text}</ghi_chu>
+Cách làm:
+1. Đọc mục: {get_tool}({target_id}) (kèm lịch sử/bình luận), và bài/việc liên quan nếu có.
+2. Làm đúng việc được giao (viết caption, kịch bản video, brief thiết kế, 2-3 phương án tiêu đề...), theo giọng
+   thương hiệu và thông tin đã chốt.
+3. Ghi kết quả vào CHÍNH mục đó: {write_rule}
+   Thêm 1 bình luận ngắn (add_comment) nói đã làm gì / còn thiếu gì.
+4. Tự kiểm tra theo quy tắc dự án trước khi chuyển "review"; nêu chỗ chưa chắc trong summary.
+5. Không tạo mục mới (trừ khi thật cần, tối đa 3).""",
+    "followup": """YÊU CẦU GỐC #{root}: <yeu_cau_goc>{root_text}</yeu_cau_goc>
+Kết quả lần trước: <ket_qua>{root_result}</ket_qua>
+GÓP Ý MỚI (#{rid}) từ {who}: <gop_y>{text}</gop_y>
+Cách làm:
+1. Xem các mục yêu cầu gốc đã tạo: list_tasks(request_id={root}), list_content_plan(request_id={root}), list_campaigns.
+2. Làm theo góp ý: SỬA/dời các mục đó (update_task/update_content/update_campaign); bỏ mục không cần bằng
+   remove_item (vào thùng rác, khôi phục được). Chỉ tạo mới khi góp ý yêu cầu thêm. Không tạo bản trùng.
+3. Nếu góp ý là "Áp dụng kế hoạch đã đề xuất": tạo đúng các mục như kết quả lần trước (create_campaign/content/task,
+   content_id cho việc chuẩn bị, tối đa {max_items} mục).
+4. Summary: đã sửa/bỏ/thêm gì.""",
+    "report": """YÊU CẦU #{rid} (báo cáo & phân tích):
+<yeu_cau>
+{text}
+</yeu_cau>
+Cách làm: dùng get_report(days, brand_id) (chỉ số theo kỳ, có so với kỳ trước; follower là cộng dồn, các chỉ số khác
+là tổng theo ngày), get_post_performance, list_campaigns (KPI), list_tasks (việc trễ theo người), list_content_plan.
+KHÔNG tạo/sửa mục nào. Viết báo cáo vào summary bằng markdown ngắn gọn: tóm tắt 3 dòng, số liệu chính từng kênh
+(tăng/giảm, % so kỳ trước), bài tốt nhất/kém nhất và vì sao có thể, tiến độ KPI, việc trễ theo người, 3 đề xuất cụ thể.
+Số nào không có dữ liệu thì nói rõ, không bịa.""",
+    "free": """YÊU CẦU #{rid}:
+<yeu_cau>
+{text}
+</yeu_cau>
+Làm đúng và gọn theo yêu cầu (vd thêm 1 việc, trả lời câu hỏi về dự án, gợi ý ý tưởng). Chỉ tạo mục khi yêu cầu nói
+rõ (tối đa 10). Trả lời/ghi kết quả trong summary.""",
+}
+
+
+def build_prompt(req, brand):
+    rid, root = req["id"], (req["parent_id"] or req["id"])
+    kind = req["kind"] or "plan"
+    f = dict(now=_now_line(), name=brand["name"], bid=req["brand_id"], rid=rid, root=root, text=req["text"],
+             max_items=MAX_ITEMS, who=req["requested_by"] or "người dùng")
+    head = COMMON.format(**f)
+    if kind == "plan":
+        body = KIND_PROMPTS["plan"].format(**f, preview_rule=(KIND_PROMPTS["plan_preview"] if req["preview"]
+                                                              else KIND_PROMPTS["plan_create"].format(**f)))
+    elif kind == "item":
+        is_task = req["target_type"] == "task"
+        body = KIND_PROMPTS["item"].format(
+            **f, target_label="công việc" if is_task else "bài đăng", target_id=req["target_id"],
+            get_tool="get_task" if is_task else "get_content",
+            write_rule=("update_task(task_id, result=<sản phẩm đầy đủ>, status='review')." if is_task else
+                        "update_content(content_id, caption=..., brief=... nếu cần, checklist nếu cần, status='review')."))
+    elif kind == "followup":
+        r0 = one("SELECT * FROM requests WHERE id=?", (root,)) or {}
+        body = KIND_PROMPTS["followup"].format(**f, root_text=r0.get("text", ""), root_result=(r0.get("result") or "")[:6000])
+    else:
+        body = KIND_PROMPTS.get(kind, KIND_PROMPTS["free"]).format(**f)
+    qa = json.loads(req.get("qa") or "[]")
+    if qa:
+        body += "\n\nTRAO ĐỔI BỔ SUNG với người yêu cầu (đã trả lời câu hỏi của bạn):\n" + "\n".join(
+            f"<hoi>{x['q']}</hoi>\n<dap nguoi=\"{x.get('by', '')}\">{x['a']}</dap>" for x in qa)
+    return head + "\n\n" + body
+
+
+def _set(rid, status, result=None, **extra):
+    sets, vals = ["status=?", "updated_at=?"], [status, now_iso()]
+    if result is not None:
+        sets.append("result=?")
+        vals.append(result)
+    for k, v in extra.items():
+        sets.append(f"{k}=?")
+        vals.append(v)
+    execute(f"UPDATE requests SET {', '.join(sets)} WHERE id=?", vals + [rid])
+
+
+def process(rid):
+    req = one("SELECT * FROM requests WHERE id=?", (rid,))
+    if not req or req["status"] not in ("pending", "processing"):
+        return
+    brand = get_brand(req["brand_id"])
+    if not brand:
+        return _set(rid, "error", f"Không tìm thấy dự án {req['brand_id']}")
+    exe = claude_path()
+    if not exe:
+        return _set(rid, "pending", "Máy chưa có Claude Code nên yêu cầu đang chờ. Mở Claude Desktop (đã nối MCP "
+                                    "SocialHub) và nói: \"xử lý các yêu cầu đang chờ trong SocialHub\".")
+    ds = daily_status()
+    if DAILY_LIMIT and ds["used"] >= DAILY_LIMIT:
+        return _set(rid, "error", f"Đã dùng hết hạn mức {DAILY_LIMIT} lần chạy Claude hôm nay "
+                                  f"(CLAUDE_DAILY_LIMIT trong .env). Bấm 'Thử lại' vào ngày mai.")
+    _set(rid, "processing", "")
+    log("INFO", f"Claude bắt đầu xử lý yêu cầu #{rid} ({req['kind']})")
+    root = req["parent_id"] or req["id"]
+    token = auth.new_run_token(req["brand_id"], root)
+    env = {**os.environ, "SOCIALHUB_URL": f"http://127.0.0.1:{PORT}", "SOCIALHUB_TOKEN": token,
+           "SOCIALHUB_ACTOR": f"Claude (YC #{root})", "PYTHONIOENCODING": "utf-8"}
+    cmd = [exe, "-p", build_prompt(req, brand), "--output-format", "json", "--no-session-persistence",
+           "--strict-mcp-config", "--mcp-config", str(_mcp_config()),
+           "--tools", "", "--allowedTools", "mcp__socialhub", "--permission-mode", "dontAsk"]
+    if CLAUDE_MODEL:
+        cmd += ["--model", CLAUDE_MODEL]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
+                           timeout=CLAUDE_TIMEOUT, cwd=str(DATA_DIR), stdin=subprocess.DEVNULL)
+        out = {}
+        try:
+            out = json.loads(p.stdout or "{}")
+        except ValueError:
+            pass
+        cost = {"cost_usd": out.get("total_cost_usd") or 0, "duration_ms": out.get("duration_ms")}
+        cur = one("SELECT status FROM requests WHERE id=?", (rid,))
+        if cur and cur["status"] == "processing":          # Claude chưa gọi finish_request
+            if p.returncode == 0 and not out.get("is_error"):
+                _set(rid, "done", (out.get("result") or "Claude đã xử lý xong.").strip(), **cost)
+            else:
+                err = out.get("result") or (p.stderr or p.stdout or "").strip()[-1500:] or f"mã lỗi {p.returncode}"
+                _set(rid, "error", f"Claude Code báo lỗi: {err}", **cost)
+        else:
+            execute("UPDATE requests SET cost_usd=?, duration_ms=? WHERE id=?", (cost["cost_usd"], cost["duration_ms"], rid))
+        n = {t: one(f"SELECT COUNT(*) n FROM {t} WHERE request_id=? AND deleted_at IS NULL", (root,))["n"]
+             for t in ("tasks", "contents", "campaigns")}
+        log("INFO", f"Yêu cầu #{rid} xong: {n['tasks']} việc, {n['contents']} bài, {n['campaigns']} chiến dịch "
+                    f"(~${cost['cost_usd']:.3f})")
+    except subprocess.TimeoutExpired:
+        _set(rid, "error", f"Quá {CLAUDE_TIMEOUT // 60} phút chưa xong, đã dừng. Các mục đã tạo vẫn được giữ.", cost_usd=0)
+        log("ERROR", f"Yêu cầu #{rid}: quá thời gian")
+    except Exception as e:
+        _set(rid, "error", f"Không chạy được Claude Code: {e}")
+        log("ERROR", f"Yêu cầu #{rid}: {e}")
+    finally:
+        auth.drop_run_token(token)
+
+
+def _worker():
+    while True:
+        rid = _q.get()
+        try:
+            process(rid)
+        except Exception as e:
+            log("ERROR", f"Worker yêu cầu #{rid}: {e}")
+
+
+def enqueue(rid):
+    _q.put(rid)
+
+
+def start():
+    """Gọi khi server khởi động: chạy worker và đưa lại các yêu cầu dở dang vào hàng đợi."""
+    global _started
+    if _started:
+        return
+    _started = True
+    threading.Thread(target=_worker, daemon=True, name="claude-runner").start()
+    execute("UPDATE requests SET status='pending' WHERE status='processing'")
+    if claude_path():
+        for r in query("SELECT id FROM requests WHERE status='pending' ORDER BY id"):
+            enqueue(r["id"])

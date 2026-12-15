@@ -1,19 +1,28 @@
-# SocialHub: quản lý nhiều kênh mạng xã hội, chạy 24/7 trên Windows
+# SocialHub: quản lý công việc marketing đa kênh, có Claude hỗ trợ
 
 Tool chạy trên một máy Windows, mở bằng trình duyệt tại `http://localhost:8800`.
 
-| Chức năng | Facebook Page | Instagram | YouTube | TikTok |
-|---|---|---|---|---|
-| Lên lịch & tự đăng bài | ✅ | ✅ (cần link ảnh/video công khai) | ✅ (video) | ✅ (video) |
-| Đọc + tự trả lời comment | ✅ | ✅ | ✅ | ❌ API TikTok không cho phép |
-| Đọc + tự trả lời tin nhắn | ✅ Messenger | ✅ Direct | – | ❌ API TikTok không cho phép |
-| Báo cáo follower/traffic | ✅ | ✅ | ✅ | ✅ |
+**Tool KHÔNG đăng bài và KHÔNG trả lời comment/tin nhắn.** Người trong team tự làm việc đó trên app. SocialHub giúp quản lý công việc, lịch nội dung và theo dõi số liệu; Claude hỗ trợ lên kế hoạch, viết nội dung, phân tích.
 
-Cách Claude xử lý comment/tin nhắn:
-- **Tự trả lời**: lời cảm ơn, chào hỏi, câu hỏi có sẵn đáp án trong file kiến thức.
-- **Chuyển cho người** (tab Hộp thư → "Cần người xử lý"): khiếu nại, hoàn tiền, lỗi thanh toán, câu khó. Claude viết sẵn bản nháp, nhân viên sửa rồi bấm Gửi.
-- **Bỏ qua**: spam.
-- Lần quét đầu tiên của mỗi tài khoản chỉ ghi nhận comment cũ, **không** trả lời, để tool không trả lời hàng loạt comment từ trước.
+| Chức năng | Mô tả |
+|---|---|
+| Yêu cầu cho Claude | Gõ yêu cầu (lập kế hoạch, báo cáo, việc lẻ), Claude tự tạo chiến dịch, việc, bài lên lịch. Có mẫu yêu cầu, xem trước trước khi tạo, góp ý để Claude sửa, hoàn tác, yêu cầu định kỳ (vd báo cáo tuần tự chạy sáng thứ Hai) |
+| Nhờ Claude làm | Trên từng việc/bài: bấm "Nhờ Claude" để viết caption, kịch bản, brief… Kết quả ghi thẳng vào việc/bài và chuyển sang Chờ duyệt |
+| Việc của tôi | Mỗi người thấy việc của mình (quá hạn, hôm nay, sắp tới), bài mình phụ trách, bài chờ mình duyệt |
+| Công việc | Kanban (Cần làm → Đang làm → Chờ duyệt → Xong), thêm nhanh 1 dòng, bình luận, link sản phẩm, lịch sử thay đổi |
+| Lịch | Bài và hạn chót việc theo tuần. Bài đi qua Ý tưởng → Đang soạn → Chờ duyệt → Đã duyệt → Đã đăng, có checklist và cảnh báo (chỗ trống [ ], từ dễ vi phạm quảng cáo) |
+| Chiến dịch & KPI | Mục tiêu đo được (follower tăng, số bài, lượt xem, tương tác) với thanh tiến độ, báo "đang chậm" |
+| Số liệu | Theo kênh, so với kỳ trước, cảnh báo số bất thường, hiệu quả từng bài |
+| Thông tin dự án | Kênh, quy tắc thương hiệu (có lịch sử phiên bản), "thông tin đã chốt" (giá/ưu đãi có hạn dùng, Claude chỉ được dùng số ở đây), thành viên |
+| Cài đặt | Tình trạng hệ thống, chi phí Claude, thành viên & đăng nhập, sao lưu/khôi phục, thùng rác 30 ngày, mã kết nối Claude Desktop, nhật ký |
+
+**Số liệu lấy từ đâu:**
+
+| Kênh | Cách lấy |
+|---|---|
+| Facebook Page, Instagram | Tự động qua API (chỉ quyền đọc), hoặc nhập tay / Claude đọc qua trình duyệt |
+| YouTube | Tự động qua API (chỉ quyền đọc), hoặc nhập tay / Claude |
+| TikTok | Import file CSV tải từ TikTok Studio, nhập tay, hoặc Claude đọc qua trình duyệt |
 
 ---
 
@@ -22,63 +31,72 @@ Cách Claude xử lý comment/tin nhắn:
 1. Cài **Python 3.11 trở lên** từ python.org. Khi cài, nhớ tick **"Add Python to PATH"**.
 2. Giải nén thư mục `socialhub` vào ví dụ `C:\socialhub`.
 3. Bấm đúp `windows\install.bat`.
-4. Mở file `.env` bằng Notepad, điền `ANTHROPIC_API_KEY=` (lấy tại console.anthropic.com → API Keys).
-5. Bấm đúp `windows\start.bat` → mở `http://localhost:8800`.
+4. Bấm đúp `windows\start.bat` → mở `http://localhost:8800`.
 
-Lúc đầu tool chạy với **brand Demo**, dùng dữ liệu giả để bạn xem trước giao diện.
+Lúc đầu tool chạy với **3 dự án giả** (Cà phê Mộc, Lam Fashion, Anh ngữ Sao Mai), mỗi dự án vài kênh có dữ liệu giả để bạn xem giao diện. Header trên cùng để chọn dự án, sidebar bên trái để chọn chức năng. Kênh có `demo: true` trong `config/accounts.yaml` dùng số liệu giả; xóa dòng đó và điền thông tin thật khi dùng thật. Muốn tạo lại dữ liệu giả từ đầu: tắt tool, xóa `data/socialhub.db*`, chạy lại.
+
+**Yêu cầu cho Claude:** ở tab "Yêu cầu cho Claude", gõ việc cần làm (vd. "lên kế hoạch Noel 2 tuần, mỗi kênh 3 bài/tuần")
+rồi bấm Gửi. Tool gọi Claude Code chạy nền (cần cài Claude Code và đăng nhập trên máy, dùng gói Claude của bạn, không
+cần API key). Claude tự đọc thông tin dự án và lịch hiện có, rồi tạo chiến dịch, công việc (theo hạn chót) và bài đăng
+lên tab Lịch, kèm bản tóm tắt. Thường mất 1–5 phút. Máy không có Claude Code thì yêu cầu nằm chờ; mở Claude Desktop
+(đã nối MCP) và nói "xử lý các yêu cầu đang chờ trong SocialHub".
 
 ## 2. Chạy 24/7
 
-- Chuột phải `windows\setup_autostart.bat` → **Run as administrator**. Tool sẽ tự chạy mỗi khi đăng nhập Windows, và máy không tự ngủ.
+- Chuột phải `windows\setup_autostart.bat` → **Run as administrator** (chỉ để tạo lịch; tool vẫn chạy bằng quyền thường). Tool sẽ tự chạy mỗi khi đăng nhập Windows, và máy không tự ngủ.
+- Tự sao lưu 3:00 sáng mỗi ngày vào `data/backups` (giữ 14 bản). Muốn chép thêm sang thư mục Google Drive: đặt `BACKUP_EXTRA_DIR` trong `.env`.
 - `start.bat` tự khởi động lại tool nếu bị lỗi dừng.
-- Nên bật tự động đăng nhập Windows (chạy `netplwiz`) để sau khi mất điện hoặc update, máy tự lên và tool tự chạy.
-- Nên tắt tự khởi động lại khi Windows Update trong giờ làm việc (Settings → Windows Update → Active hours).
 
-Muốn máy khác trong văn phòng mở dashboard: trong `.env` đặt `HOST=0.0.0.0`, **đặt `DASHBOARD_PASSWORD`**, rồi mở `http://<IP-máy-chạy>:8800`.
+**Đăng nhập & phân quyền:** mặc định không cần đăng nhập, mỗi người chọn "Tôi là…" ở góc phải (dùng một mình hoặc team nhỏ tin nhau). Vào **Cài đặt → Thành viên**, đặt mật khẩu cho một **quản lý** là bật đăng nhập cho cả team. Quản lý: duyệt bài, sửa quy tắc, cài đặt. Nhân viên: chỉ thấy dự án được giao.
 
-## 3. Viết kiến thức cho Claude
+Muốn máy khác trong mạng LAN mở: bật đăng nhập như trên, trong `.env` đặt `HOST=0.0.0.0`, rồi mở `http://<IP-máy-chạy>:8800`. Mở ra Internet thì nên dùng Tailscale (mạng riêng), không mở cổng trực tiếp.
 
-Sửa file `knowledge/brand.md`: giới thiệu, giá, FAQ, giọng văn, những trường hợp luôn chuyển cho người.
-**Claude chỉ tự trả lời được những gì có trong file này.** Thông tin càng đầy đủ thì Claude tự xử lý được càng nhiều.
-Mỗi brand có thể dùng một file riêng (ví dụ `knowledge/brand_en.md` cho kênh tiếng Anh).
+## 3. Khai báo thương hiệu và kênh
 
-## 4. Kết nối tài khoản thật
+Sao chép mẫu từ `config/accounts.example.yaml` vào `config/accounts.yaml`. Mỗi brand khai báo những kênh nó có.
+Kênh nào chưa có API thì để `{}` hoặc chỉ ghi `handle` → số liệu nhập tay / CSV / Claude.
+Không cần khởi động lại tool: tool đọc lại file này mỗi lần dùng.
 
-Sao chép mẫu từ `config/accounts.example.yaml` vào `config/accounts.yaml`. Mỗi brand khai báo những nền tảng nó có.
-File này chứa token, **không gửi cho ai**. Không cần khởi động lại tool: tool đọc lại file này ở mỗi lượt chạy.
+Viết **thông tin & quy tắc thương hiệu** ở tab **Thông tin dự án → Sửa** (lưu vào `knowledge/<mã dự án>.md`). Giá, ưu đãi, lịch sự kiện đã duyệt thì thêm vào **Thông tin đã chốt** (có ngày hết hạn). Claude đọc cả hai trước khi viết.
 
-### Facebook + Instagram (một app Meta dùng chung)
+### Facebook + Instagram qua API (không bắt buộc)
 1. Vào developers.facebook.com → **Create App** (loại Business).
-2. Thêm sản phẩm: **Facebook Login for Business**, **Messenger**, **Instagram** (Instagram Graph API).
-3. Instagram phải là tài khoản **Business/Creator** và **đã liên kết với Facebook Page**.
-4. Dùng **Graph API Explorer** để lấy User token với các quyền:
-   `pages_show_list, pages_manage_posts, pages_read_engagement, pages_manage_engagement, pages_messaging, read_insights, instagram_basic, instagram_content_publish, instagram_manage_comments, instagram_manage_messages, instagram_manage_insights`
-5. Đổi sang token dài hạn, rồi gọi `GET /me/accounts` để lấy **Page access token** (token này không hết hạn) và `page_id`.
-6. Lấy `ig_user_id`: gọi `GET /{page_id}?fields=instagram_business_account`.
-7. Khi app còn ở chế độ Development, tool chạy được với Page do chính bạn quản lý. Muốn chạy lâu dài, nên hoàn tất **Business Verification** và **App Review** cho các quyền trên.
+2. Instagram phải là tài khoản **Business/Creator** và **đã liên kết với Facebook Page**.
+3. Dùng **Graph API Explorer** lấy User token với các quyền **chỉ đọc**:
+   `pages_show_list, pages_read_engagement, read_insights, instagram_basic, instagram_manage_insights`
+4. Đổi sang token dài hạn, gọi `GET /me/accounts` để lấy **Page access token** và `page_id`.
+5. Lấy `ig_user_id`: gọi `GET /{page_id}?fields=instagram_business_account`.
 
-Lưu ý:
-- Messenger chỉ cho trả lời trong vòng **24 giờ** kể từ tin nhắn cuối của khách.
-- Instagram cần **link ảnh/video công khai**. Có thể upload lên website/kho lưu trữ công khai của bạn (ví dụ thư viện media của website, Cloudflare R2, S3) rồi copy link.
+Dùng cho Page của chính bạn (bạn là admin app và admin Page) thì quyền mức Standard là đủ, thường **không cần App Review**.
 
-### YouTube
+### YouTube qua API (không bắt buộc)
 1. Vào console.cloud.google.com → tạo project → bật **YouTube Data API v3**.
-2. Vào **OAuth consent screen** → External → thêm email của bạn vào Test users.
-3. Vào **Credentials** → Create OAuth client ID → loại **Desktop app** → tải file JSON về, đặt tại `config/youtube_client_secret.json`.
+2. **OAuth consent screen** → External → thêm email của bạn vào Test users.
+3. **Credentials** → Create OAuth client ID → loại **Desktop app** → tải file JSON, đặt tại `config/youtube_client_secret.json`.
 4. Khai báo `youtube:` cho brand trong accounts.yaml, rồi bấm đúp `windows\youtube_login.bat` và đăng nhập đúng kênh.
-5. Hạn mức mặc định là 10.000 đơn vị/ngày. Mỗi lần upload video tốn khoảng 1.600 đơn vị, nên được khoảng 6 video/ngày trên mỗi project. Cần nhiều hơn thì xin tăng quota.
+5. App ở chế độ Testing thì **7 ngày phải đăng nhập lại một lần** (Tổng quan và Cài đặt → Nhật ký sẽ báo lỗi khi hết hạn).
 
 ### TikTok
-1. Vào developers.tiktok.com → tạo app → thêm **Login Kit** và **Content Posting API** (bật Direct Post).
-2. Các scope cần: `user.info.basic, user.info.stats, video.publish, video.list`.
-3. Làm OAuth một lần để lấy `access_token` + `refresh_token`, rồi điền vào accounts.yaml. Tool tự gia hạn token sau đó.
-4. **App chưa qua audit của TikTok thì video chỉ đăng ở chế độ riêng tư.** Phải gửi app đi audit mới đăng công khai được.
+Không dùng API. Mỗi tuần (hoặc mỗi ngày) vào TikTok Studio → Analytics → tải dữ liệu (CSV), rồi vào tab **Số liệu → Import file CSV**. Hoặc nhờ Claude đọc qua trình duyệt (mục 6).
 
-## 5. Kết nối Claude Desktop (MCP)
+## 4. Dùng hằng ngày
 
-Kết nối này cho phép bạn nói với Claude Desktop những câu như *"Có tin nhắn nào cần xử lý không?"*, *"Trả lời khách Hoa là…"*, *"Lên lịch bài này lúc 8h tối mai cho kênh FB và IG"*, *"Báo cáo tuần này thế nào?"*.
+- **Sáng:** mở **Việc của tôi** xem việc quá hạn/hôm nay. Quản lý xem **Tổng quan** (cảnh báo, bài chờ duyệt) hoặc "Tất cả dự án".
+- **Luồng chính:** nhân viên gửi yêu cầu ở tab **Yêu cầu cho Claude** → nếu thiếu thông tin cốt lõi (ưu đãi gì, thời gian, kênh…), Claude hỏi lại ngay trên thẻ yêu cầu (chấm đỏ ở menu) → trả lời xong Claude tự phân bổ việc và bài sang tab Công việc, Lịch, Việc của tôi → các tab tự cập nhật khi ai đổi trạng thái. Việc chuẩn bị xong hết thì bài tự sang Chờ duyệt; bài "Đã đăng" thì việc chuẩn bị tự Xong. Thẻ yêu cầu có thanh tiến độ.
+- **Giao việc lớn:** tab **Yêu cầu cho Claude**, chọn mẫu hoặc gõ yêu cầu. Muốn xem trước thì tick "Xem trước", ưng thì bấm "Áp dụng". Chưa đúng thì gõ góp ý dưới yêu cầu, Claude sửa lại. Sai hẳn thì "Hoàn tác".
+- **Việc lẻ:** tab **Công việc**, ô "Thêm nhanh".
+- **Làm một việc/bài:** bấm vào thẻ → sửa, bình luận, dán link, hoặc "Nhờ Claude".
+- **Duyệt bài:** người soạn bấm "Gửi duyệt", quản lý bấm "Duyệt" hoặc "Yêu cầu sửa". Đăng tay trên app xong thì dán link, bấm "Đã đăng", vài ngày sau nhập số liệu bài.
+- **Số liệu:** biểu đồ, so với kỳ trước, nhập tay, import CSV.
+- **Tài khoản đăng nhập kênh:** tab Thông tin dự án → nút "🔑 Tài khoản" ở từng kênh. Mật khẩu ẩn, bấm con mắt mới hiện (tự ẩn sau 30 giây). Quản lý mới lưu/sửa được. Mật khẩu được mã hóa; Claude không đọc được; mỗi lần xem ghi vào Nhật ký. Khóa giải mã là file `data/vault.key`: **không** nằm trong bản sao lưu tự động, hãy tự chép file này ra chỗ an toàn (mất file = phải nhập lại mật khẩu).
+- Xóa nhầm: **Cài đặt → Thùng rác**. Lỗi: **Cài đặt → Nhật ký**.
+- Có thể mở thẳng một tab bằng địa chỉ, ví dụ `http://localhost:8800/#tasks`.
 
-Mở Claude Desktop → Settings → Developer → Edit Config, thêm:
+## 5. Kết nối Claude (MCP)
+
+Sau khi kết nối, bạn có thể nói với Claude: *"Lập kế hoạch nội dung tuần sau cho 3 kênh và tạo task giao cho An"*, *"Việc nào đang quá hạn?"*, *"Phân tích số liệu 30 ngày và đề xuất cải thiện"*, *"Viết caption cho các nội dung đang ở trạng thái Ý tưởng"*.
+
+**Claude Desktop:** Settings → Developer → Edit Config, thêm:
 
 ```json
 {
@@ -86,35 +104,42 @@ Mở Claude Desktop → Settings → Developer → Edit Config, thêm:
     "socialhub": {
       "command": "C:\\socialhub\\.venv\\Scripts\\python.exe",
       "args": ["C:\\socialhub\\mcp_server.py"],
-      "env": { "SOCIALHUB_URL": "http://127.0.0.1:8800" }
+      "env": { "SOCIALHUB_URL": "http://127.0.0.1:8800", "SOCIALHUB_TOKEN": "<mã ở Cài đặt>" }
     }
   }
 }
 ```
 
-Nếu dashboard có mật khẩu, thêm `"DASHBOARD_PASSWORD": "..."` vào `env`. Sau đó khởi động lại Claude Desktop.
-SocialHub phải đang chạy thì Claude Desktop mới dùng được các công cụ này.
+**Claude Code:** `claude mcp add socialhub -e SOCIALHUB_TOKEN=<mã> -- C:\socialhub\.venv\Scripts\python.exe C:\socialhub\mcp_server.py`
 
-## 6. Cấu trúc thư mục
+Mã `SOCIALHUB_TOKEN` lấy ở **Cài đặt → Kết nối Claude Desktop** (có sẵn đoạn cấu hình để sao chép). Giữ mã bí mật; lộ thì bấm "Đổi mã". SocialHub phải đang chạy thì Claude mới dùng được. (Tab "Yêu cầu cho Claude" tự lo phần này, không cần cấu hình.)
+
+## 6. Claude đọc số liệu qua trình duyệt
+
+Với phiên Claude có **Claude in Chrome**, Claude có thể mở trang thống kê (TikTok Studio, Meta Business Suite, YouTube Studio) trong Chrome đã đăng nhập sẵn, đọc số rồi ghi vào SocialHub. Xem hướng dẫn, câu lệnh mẫu và quy tắc an toàn tại `docs/03_CLAUDE_BROWSER_STATS.md`.
+
+## 7. Cấu trúc thư mục
 
 ```
 app/main.py           web + API
-app/jobs.py           việc chạy nền: đăng bài (mỗi 1 phút), quét hộp thư (5 phút), số liệu (60 phút)
-app/claude_agent.py   Claude phân loại & trả lời khách
-app/platforms/        kết nối từng nền tảng
+app/jobs.py           việc nền: tự lấy số liệu API (mỗi 60 phút)
+app/claude_runner.py  chạy Claude Code nền cho tab Yêu cầu
+app/auth.py           thành viên, đăng nhập, mã cho Claude
+app/backup.py         sao lưu / khôi phục
+app/platforms/        đọc số liệu từng nền tảng (chỉ đọc)
 static/index.html     giao diện dashboard
-mcp_server.py         kết nối Claude Desktop
-config/accounts.yaml  tài khoản & token
-knowledge/            kiến thức cho Claude
-data/                 database, media upload, log
+mcp_server.py         kết nối Claude
+config/accounts.yaml  thương hiệu, kênh, token
+knowledge/            kiến thức thương hiệu cho Claude
+data/                 database, log
 ```
 
-Sao lưu: copy thư mục `data/` và `config/` là đủ.
+Sao lưu: tự động (xem mục 2). Bản sao lưu gồm database và `knowledge/`; riêng `config/accounts.yaml` (chứa token) tự chép tay.
 
-## 7. Giới hạn cần biết
+## 8. Giới hạn cần biết
 
-- Tool chưa được thử với tài khoản thật của bạn. Khi kết nối từng nền tảng, xem tab **Nhật ký** để kiểm tra lỗi.
-- Meta thường xuyên đổi hoặc khai tử các chỉ số Insights. Chỉ số nào lỗi sẽ được bỏ qua, chỉ số follower vẫn chạy.
-- Tool đọc 10 bài gần nhất của mỗi kênh, mỗi bài 25 comment mới nhất. Comment ở bài cũ hơn sẽ không được quét.
-- Chi phí Claude: mỗi comment/tin nhắn là 1 lần gọi API (model Haiku, rất rẻ). Theo dõi chi phí tại console.anthropic.com.
-- Tắt tự trả lời bất cứ lúc nào: đặt `AUTO_REPLY_ENABLED=false` trong `.env` rồi khởi động lại. Khi đó mọi mục sẽ vào "Cần người xử lý".
+- Tool chưa được thử với tài khoản Facebook/Instagram/YouTube thật. Khi kết nối API, xem **Cài đặt → Nhật ký** để kiểm tra lỗi.
+- Meta thường đổi hoặc khai tử các chỉ số Insights. Chỉ số nào lỗi sẽ được bỏ qua, chỉ số follower vẫn chạy.
+- Mỗi lượt Claude tốn hạn mức gói Claude của bạn; giới hạn mặc định 60 lượt/ngày (`CLAUDE_DAILY_LIMIT`).
+- Tool không tự kiểm tra bài đã thật sự đăng trên app hay chưa; dựa vào link người đăng dán vào.
+- Đọc số liệu qua trình duyệt phụ thuộc giao diện từng nền tảng; khi họ đổi giao diện, Claude có thể đọc thiếu.
