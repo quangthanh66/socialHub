@@ -91,7 +91,30 @@ Dùng cho Page của chính bạn (bạn là admin app và admin Page) thì quy�
 5. App ở chế độ Testing thì **7 ngày phải đăng nhập lại một lần** (Tổng quan và Cài đặt → Nhật ký sẽ báo lỗi khi hết hạn).
 
 ### TikTok
-Không dùng API. Mỗi tuần (hoặc mỗi ngày) vào TikTok Studio → Analytics → tải dữ liệu (CSV), rồi vào tab **Số liệu → Import file CSV**. Hoặc nhờ Claude đọc qua trình duyệt (mục 6).
+Không dùng API. Mỗi tuần vào TikTok Studio → Phân tích → tải dữ liệu, rồi vào tab **Số liệu → Import file số liệu**:
+- **Số liệu từng bài** (mỗi dòng 1 video, file .csv hoặc .xlsx): dùng cho bảng hiệu quả theo định dạng. Tool tự nhận cột tiếng Anh/tiếng Việt (link, tiêu đề, ngày đăng, lượt xem, thích, bình luận, chia sẻ, lưu). Import lại cùng bài sẽ cập nhật số mới.
+- **Số liệu kênh theo ngày** (.csv, mỗi dòng 1 ngày).
+Hoặc nhờ Claude đọc qua trình duyệt (mục 6).
+
+### Hiệu quả theo định dạng (format)
+Tab **Số liệu** có bảng so sánh định dạng (video ngắn, carousel, ảnh, livestream…): số bài, lượt xem TB, tương tác TB, tỉ lệ tương tác, % so với kỳ trước, theo cả dự án và từng kênh.
+- Facebook/Instagram/YouTube: tool tự lấy số liệu từng bài 60 ngày gần đây, mỗi 3 giờ (`POSTS_INTERVAL_MINUTES`), chỉ đọc, dùng đúng quyền ở trên. Định dạng tự nhận (Reels/Shorts = video ngắn…).
+- Bài trong lịch có thể chọn **Định dạng**; Claude tự điền khi lập kế hoạch. Bài trên nền tảng trùng link với bài trong lịch sẽ tự nối và chép số liệu sang.
+- Sai định dạng thì sửa ở bảng **Từng bài**.
+- **Claude phân tích format**: bấm *Viết báo cáo ngay*, hoặc bật *Tự viết mỗi thứ Hai 8:00*. Claude chỉ ra format nào lên/xuống ở từng kênh và đề xuất tuần tới.
+
+### Import dự án bằng file .zip (kèm tài nguyên)
+Khi dự án có code tạo video, ảnh, font, template…: gói thành 1 file `.zip` gồm `du_an.md` (theo mẫu, có mục **Cách sản xuất nội dung**) và các thư mục tài nguyên. Nút **Prompt cho AI** (Cài đặt → Dự án & kênh) sao chép câu lệnh để AI đang làm dự án tự đóng gói đúng mẫu.
+- Hub đọc `du_an.md` → bảng kiểm tra như import .md → Xác nhận. Tài nguyên lưu ở `data/projects/<mã dự án>/` (+ bản .zip gọn để tải), giữ 1 bản cũ trong `data/projects/_old/`.
+- Hub **chỉ lưu**, không bao giờ chạy file nào trong gói. Tự bỏ `node_modules`, `.git`, `.venv` và file khóa bí mật (`.env`, `*.pem`, `credentials*.json`…).
+- Xem/tải ở tab **Thông tin dự án → Tài nguyên dự án**. Import lại gói cùng tên dự án = cập nhật.
+- Tài nguyên không nằm trong bản sao lưu tự động (có thể rất lớn): giữ file .zip gốc ở nơi khác.
+
+### Claude ở máy nhân viên
+Sản xuất nội dung (chạy code, dựng video…) làm trên máy nhân viên, hub chỉ ghi nhận tiến độ. Claude ở máy nhân viên nối thẳng vào hub, không cần cài gì thêm:
+- **Claude Code**: Cài đặt → Kết nối Claude → sao chép lệnh `claude mcp add --transport http socialhub http://<máy chủ>:8800/mcp --header "X-SocialHub-Token: <mã>"` và chạy 1 lần (mở hub bằng địa chỉ LAN/Tailscale để lệnh có đúng địa chỉ).
+- **Claude Desktop**: dán cấu hình `mcp-remote` ở cùng chỗ (cần Node.js).
+- Claude dùng `list_project_files` / `read_project_file` để đọc, `download_project_files` để tải gói về máy, làm xong ghi kết quả + link vào việc trên hub.
 
 ## 4. Dùng hằng ngày
 

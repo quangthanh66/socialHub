@@ -4,6 +4,11 @@ Biến môi trường:
 - SOCIALHUB_URL   : mặc định http://127.0.0.1:8800
 - SOCIALHUB_TOKEN : mã kết nối (xem tab Cài đặt của SocialHub). Bắt buộc khi SocialHub bật đăng nhập.
 - SOCIALHUB_ACTOR : tên hiển thị trong lịch sử (mặc định "Claude")
+
+Hai cách chạy:
+- Chạy riêng (stdio) trên máy có Claude: python mcp_server.py
+- Chạy sẵn trong hub ở địa chỉ http://<máy chủ>:8800/mcp (máy nhân viên không cần cài gì, chỉ cần Claude Code):
+  claude mcp add --transport http socialhub http://<máy chủ>:8800/mcp --header "X-SocialHub-Token: <mã>"
 """
 import os
 from urllib.parse import quote
@@ -26,12 +31,28 @@ mcp = MCPServer("socialhub", instructions=(
     "Bạn không được đặt bài sang 'ready'/'posted' hay việc sang 'done': hãy chuyển 'review' để người duyệt.\n"
     "Khi ghi số liệu đọc từ trình duyệt (source='browser'): chỉ đọc trang thống kê của chính các kênh trong "
     "list_accounts, không bấm đăng/thích/bình luận/nhắn tin. Số nào không chắc thì bỏ qua.\n"
+    "Dự án có thể có TÀI NGUYÊN (list_project_files: code tạo video, ảnh, template...). Việc sản xuất chạy trên máy "
+    "của người đang dùng Claude (download_project_files), không chạy trên máy chủ; làm xong thì ghi kết quả, link file "
+    "và chuyển trạng thái việc để hub ghi nhận tiến độ.\n"
     "Hỏi người dùng xác nhận trước khi bỏ mục hoặc tạo hàng loạt (hơn 10 mục), trừ khi đang xử lý một YÊU CẦU "
     "(list_requests) người dùng gửi từ SocialHub: khi đó cứ làm theo yêu cầu, truyền request_id vào mọi mục và kết "
     "thúc bằng finish_request."))
 
 
+INPROCESS = False          # True khi chạy trong hub (đường /mcp)
+_inproc_token = None       # hàm trả mã kết nối hiện tại (hub đặt khi gắn /mcp)
+
+
+def _caller_headers():
+    h = {"X-Actor": quote("Claude (máy nhân viên)")}
+    if _inproc_token:
+        h["X-SocialHub-Token"] = _inproc_token()
+    return h
+
+
 def _req(method, path, **kw):
+    if INPROCESS:
+        kw["headers"] = {**kw.get("headers", {}), **_caller_headers()}
     r = http.request(method, path, **kw)
     if r.status_code >= 400:
         return {"error": r.status_code, "detail": r.text[:500]}
@@ -169,12 +190,13 @@ def get_content(content_id: int) -> dict:
 @mcp.tool()
 def create_content(title: str, brand_id: str, account_key: str = "", planned_at: str = "", brief: str = "",
                    caption: str = "", campaign_id: int = 0, assignee: str = "", status: str = "idea",
-                   checklist: list = None, request_id: int = 0) -> dict:
+                   checklist: list = None, request_id: int = 0, format: str = "") -> dict:
     """Thêm bài vào lịch. planned_at 'YYYY-MM-DDTHH:MM' (giờ VN). status: idea, drafting, review.
+    format (định dạng bài, nên luôn điền để sau này so sánh hiệu quả): video_ngan (Reels/Shorts/TikTok), video, carousel, anh, chu, link, live, story, khac.
     checklist ví dụ ["Ảnh thật tại quán", "Nhạc từ thư viện nền tảng"]."""
     body = _clean({"title": title, "account_key": account_key, "planned_at": planned_at, "brief": brief,
                    "caption": caption, "assignee": assignee, "status": status, "brand_id": brand_id,
-                   "campaign_id": campaign_id, "request_id": request_id})
+                   "campaign_id": campaign_id, "request_id": request_id, "format": format})
     if checklist:
         body["checklist"] = checklist
     return _req("POST", "/api/contents", json=body)
@@ -182,10 +204,12 @@ def create_content(title: str, brand_id: str, account_key: str = "", planned_at:
 
 @mcp.tool()
 def update_content(content_id: int, title: str = "", planned_at: str = "", brief: str = "", caption: str = "",
-                   assignee: str = "", status: str = "", account_key: str = "", checklist: list = None) -> dict:
-    """Cập nhật bài. Chỉ truyền trường cần đổi. status: idea, drafting, review, changes (không được ready/posted)."""
+                   assignee: str = "", status: str = "", account_key: str = "", checklist: list = None,
+                   format: str = "") -> dict:
+    """Cập nhật bài. Chỉ truyền trường cần đổi. status: idea, drafting, review, changes (không được ready/posted).
+    format: video_ngan (Reels/Shorts/TikTok), video, carousel, anh, chu, link, live, story, khac."""
     body = _clean({"title": title, "planned_at": planned_at, "brief": brief, "caption": caption,
-                   "assignee": assignee, "status": status, "account_key": account_key})
+                   "assignee": assignee, "status": status, "account_key": account_key, "format": format})
     if checklist is not None:
         body["checklist"] = checklist
     return _req("PATCH", f"/api/contents/{content_id}", json=body)
@@ -268,6 +292,67 @@ def get_post_performance(brand_id: str, days: int = 30) -> dict:
     """Hiệu quả từng bài đã đăng (lượt xem, tương tác, tỉ lệ, giờ đăng), xếp từ tốt đến kém; missing_stats = bài
     chưa có số liệu. Dùng để học giờ/định dạng hiệu quả khi lập kế hoạch."""
     return _req("GET", "/api/posts/performance", params={"brand_id": brand_id, "days": days})
+
+
+@mcp.tool()
+def get_format_performance(brand_id: str, days: int = 30) -> dict:
+    """Hiệu quả theo ĐỊNH DẠNG bài (video ngắn, carousel, ảnh...) trong N ngày, so với N ngày trước đó:
+    by_format (toàn dự án) và by_account (từng kênh): cur/prev = {n: số bài, avg_views, avg_engagement,
+    engagement_rate}, trend = % thay đổi lượt xem TB; best_by_account; top/bottom = bài tốt/kém nhất; untagged = số
+    bài chưa gắn format. Gồm bài lấy từ API, file import và bài trong lịch có số liệu."""
+    return _req("GET", "/api/formats", params={"brand_id": brand_id, "days": days})
+
+
+@mcp.tool()
+def list_project_files(brand_id: str) -> dict:
+    """Tài nguyên của dự án (import từ file zip: code tạo video, ảnh, font, template, kịch bản...).
+    Đọc file .md hướng dẫn trong đó (read_project_file) để biết cách sản xuất của dự án.
+    SẢN XUẤT (chạy code, dựng video...) LÀM TRÊN MÁY CỦA BẠN, không làm trên máy chủ hub:
+    dùng download_project_files để tải gói về máy."""
+    return _req("GET", f"/api/brands/{brand_id}/files")
+
+
+@mcp.tool()
+def read_project_file(brand_id: str, path: str) -> dict:
+    """Đọc nội dung chữ một file trong tài nguyên dự án (path lấy từ list_project_files). Tối đa ~200KB;
+    file ảnh/video/font báo binary: tải cả gói về máy để dùng."""
+    return _req("GET", f"/api/brands/{brand_id}/file", params={"path": path, "text": 1})
+
+
+@mcp.tool()
+def download_project_files(brand_id: str, folder: str = "") -> dict:
+    """Tải TOÀN BỘ tài nguyên dự án về máy đang chạy Claude để sản xuất nội dung.
+    folder: thư mục đích (mặc định ~/SocialHub/<brand_id>). Tải lại sẽ ghi đè file cùng tên, không xóa file
+    bạn tạo thêm (vd thư mục output). Sản xuất xong: ghi tiến độ/kết quả/link file vào việc tương ứng
+    (update_task result, link) để hub ghi nhận."""
+    path = f"/api/brands/{brand_id}/files.zip"
+    if os.getenv("SOCIALHUB_ON_SERVER") == "1":
+        return {"error": "Đang chạy trên máy chủ hub: không tải/sản xuất ở đây. Đọc file bằng read_project_file; "
+                         "việc sản xuất giao cho nhân viên làm trên máy của họ."}
+    if INPROCESS:
+        return {"how": "Bạn đang nối với hub qua mạng nên hub không ghi file vào máy bạn được. Tải gói bằng lệnh:",
+                "command": f'curl -L -H "X-SocialHub-Token: <mã kết nối trong cấu hình MCP>" "<địa chỉ hub>{path}" '
+                           f'-o {brand_id}.zip  rồi giải nén vào thư mục làm việc',
+                "path": path, "auth_header": "X-SocialHub-Token"}
+    import io
+    import zipfile
+    from pathlib import Path
+    dest = Path(folder).expanduser() if folder else Path.home() / "SocialHub" / brand_id
+    r = http.get(path, timeout=600)
+    if r.status_code >= 400:
+        return {"error": r.status_code, "detail": r.text[:300]}
+    dest.mkdir(parents=True, exist_ok=True)
+    root = dest.resolve()
+    n = 0
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        for i in z.infolist():
+            target = (root / i.filename).resolve()
+            if root not in target.parents or i.is_dir():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(i))
+            n += 1
+    return {"ok": True, "folder": str(root), "files": n}
 
 
 @mcp.tool()

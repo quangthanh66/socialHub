@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -16,9 +17,12 @@ from typing import Optional
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from . import auth, backup, claude_runner, jobs, updater, vault
+from . import posts as posts_mod
+from . import projfiles
 from .auth import actor, check_brand, is_claude, require_manager, user
 from .config import (BASE_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, PORT, STALE_STATS_DAYS, get_brand, load_brands,
                      read_accounts_raw, slug, write_accounts_raw)
@@ -168,11 +172,27 @@ async def lifespan(app):
     jobs.scheduler.add_job(purge_old_trash, "cron", hour=20, minute=30, id="trash")
     jobs.JOBS["backup"] = lambda: backup.run_backup("tay")
     claude_runner.start()
-    yield
+    async with _mcp_srv.mcp.session_manager.run():
+        yield
     jobs.stop()
 
 
 app = FastAPI(title="SocialHub", lifespan=lifespan)
+
+# Claude ở máy nhân viên nối thẳng vào hub qua HTTP: http://<máy chủ>:PORT/mcp (header X-SocialHub-Token).
+# Các công cụ MCP gọi lại API của hub ở 127.0.0.1 bằng mã kết nối hiện tại.
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+import mcp_server as _mcp_srv  # noqa: E402
+from mcp.server.transport_security import TransportSecuritySettings  # noqa: E402
+
+_mcp_srv.INPROCESS = True
+_mcp_srv._inproc_token = auth.api_token
+_mcp_srv.http.base_url = f"http://127.0.0.1:{PORT}"
+_mcp_http = _mcp_srv.mcp.streamable_http_app(
+    streamable_http_path="/mcp", stateless_http=True, json_response=True,
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+app.router.routes.extend(r for r in _mcp_http.routes if getattr(r, "path", "") == "/mcp")
 
 PUBLIC = {"/", "/api/me", "/api/login", "/api/logout", "/api/gate"}
 
@@ -187,6 +207,10 @@ async def guard(request: Request, call_next):
     if u is None and path not in PUBLIC:
         return JSONResponse({"detail": "Cần đăng nhập" if auth.gate_ok(request) else "Cần mật khẩu"}, status_code=401)
     request.state.user = u
+    if path == "/mcp":     # chỉ nhận mã kết nối Claude (header), không nhận cookie trình duyệt => không cần chống CSRF
+        if not u or u.get("kind") != "claude":
+            return JSONResponse({"detail": "Cần header X-SocialHub-Token (mã kết nối ở Cài đặt)"}, status_code=401)
+        return await call_next(request)
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-socialhub") != "1":
         return JSONResponse({"detail": "Thiếu header X-SocialHub"}, status_code=403)
     return await call_next(request)
@@ -513,6 +537,7 @@ class ImportConfirmIn(BaseModel):
     name: str
     channels: list[ChannelIn] = []
     knowledge: str = ""
+    upload_id: Optional[str] = None      # import bằng .zip: tài nguyên đi kèm
 
 
 def _find_by_name(data, name):
@@ -521,9 +546,23 @@ def _find_by_name(data, name):
 
 @app.post("/api/projects/parse")
 async def parse_project_file(request: Request, file: UploadFile = File(...)):
-    """Bước 1: đọc file .md, CHƯA lưu gì. Trả về tên, kênh, nội dung để người import kiểm tra/sửa."""
+    """Bước 1: đọc file .md hoặc .zip (md + tài nguyên), CHƯA lưu gì. Trả về tên, kênh, nội dung để kiểm tra/sửa."""
     if is_claude(request):
         raise HTTPException(403, "Claude không thêm dự án")
+    if (file.filename or "").lower().endswith(".zip"):
+        try:
+            uid = await run_in_threadpool(projfiles.save_upload, file.file, file.filename)
+            z = await run_in_threadpool(projfiles.inspect, uid)
+        except projfiles.ZipError as e:
+            raise HTTPException(400, str(e))
+        text = z.pop("md_text") or ""
+        base = re.sub(r"\.zip$", "", file.filename, flags=re.I)
+        out = _project_preview(text, z["md_name"] or base)
+        if not out["name"]:
+            out["name"] = base.replace("_", " ").replace("-", " ").strip()
+            out["existing"] = _existing_brief(out["name"])
+        out["zip"] = {"upload_id": uid, **z}
+        return out
     raw = await file.read(300_001)
     if len(raw) > 300_000:
         raise HTTPException(400, "File quá lớn (tối đa 300 KB)")
@@ -533,7 +572,16 @@ async def parse_project_file(request: Request, file: UploadFile = File(...)):
         text = raw.decode("utf-8-sig").replace("\r\n", "\n")
     except UnicodeDecodeError:
         raise HTTPException(400, "File phải lưu dạng UTF-8")
-    name, chans = parse_project_md(text, file.filename)
+    return _project_preview(text, file.filename)
+
+
+def _existing_brief(name):
+    b = _find_by_name(read_accounts_raw(), name) if name else None
+    return {"id": b["id"], "name": b.get("name")} if b else None
+
+
+def _project_preview(text, filename):
+    name, chans = parse_project_md(text, filename) if text else ("", {})
     if name.lower() in ("tên dự án", "ten du an"):
         name = ""
     b = _find_by_name(read_accounts_raw(), name) if name else None
@@ -544,7 +592,7 @@ async def parse_project_file(request: Request, file: UploadFile = File(...)):
                 chans[p] = (c or {}).get("handle", "")
             elif p in chans and not chans[p]:
                 chans[p] = (c or {}).get("handle", "")
-    return {"name": name, "knowledge": text, "filename": file.filename,
+    return {"name": name, "knowledge": text, "filename": filename,
             "channels": [{"platform": p, "handle": chans.get(p, ""), "on": p in chans, "from_file": p in found}
                          for p in EDITABLE_PLATFORMS],
             "existing": {"id": b["id"], "name": b.get("name")} if b else None}
@@ -569,7 +617,7 @@ def import_project(request: Request, body: ImportConfirmIn):
         if not b:
             bid = _new_brand(name, chans, text or None)
             log("INFO", f"{who} thêm dự án {name} (import file)")
-            return {"id": bid, "name": name, "created": True}
+            return {"id": bid, "name": name, "created": True, "files": _install_files(body.upload_id, bid, who)}
         bid = b["id"]
         check_brand(request, bid)
         old = b.get("accounts") or {}
@@ -594,7 +642,51 @@ def import_project(request: Request, body: ImportConfirmIn):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     log("INFO", f"{who} cập nhật dự án {name} (import file)")
-    return {"id": bid, "name": name, "created": False}
+    return {"id": bid, "name": name, "created": False, "files": _install_files(body.upload_id, bid, who)}
+
+
+def _install_files(uid, bid, who):
+    if not uid:
+        return None
+    try:
+        return projfiles.install(uid, bid, who)
+    except projfiles.ZipError as e:
+        raise HTTPException(400, f"Đã lưu thông tin dự án nhưng chưa lưu được tài nguyên: {e}")
+
+
+# ---------- tài nguyên dự án (từ file zip). Hub chỉ lưu & cho tải, không chạy file nào ----------
+
+@app.get("/api/brands/{bid}/files")
+def project_files(request: Request, bid: str):
+    check_brand(request, bid)
+    files = projfiles.list_files(bid)
+    return {"info": projfiles.info(bid), "files": files[:5000], "total": len(files),
+            "zip": f"/api/brands/{bid}/files.zip" if projfiles.zip_path(bid) else None}
+
+
+@app.get("/api/brands/{bid}/files.zip")
+def project_files_zip(request: Request, bid: str):
+    check_brand(request, bid)
+    p = projfiles.zip_path(bid)
+    if not p:
+        raise HTTPException(404, "Dự án chưa có tài nguyên")
+    return FileResponse(p, filename=f"{bid}.zip", media_type="application/zip")
+
+
+@app.get("/api/brands/{bid}/file")
+def project_file(request: Request, bid: str, path: str, text: bool = False):
+    """Tải 1 file; text=1: trả nội dung chữ (cho Claude đọc), file nhị phân thì báo cần tải."""
+    check_brand(request, bid)
+    try:
+        if text:
+            content, size = projfiles.read_text(bid, path)
+            if content is None:
+                return {"path": path, "size": size, "binary": True,
+                        "note": "File nhị phân (ảnh/video/font...): tải cả gói tài nguyên về máy để dùng."}
+            return {"path": path, "size": size, "content": content, "truncated": size > len(content.encode("utf-8"))}
+        return FileResponse(projfiles.safe_file(bid, path), filename=path.split("/")[-1])
+    except FileNotFoundError:
+        raise HTTPException(404, "Không có file này")
 
 
 @app.patch("/api/projects/{bid}")
@@ -1106,6 +1198,7 @@ class ContentIn(BaseModel):
     post_url: Optional[str] = None
     link: Optional[str] = None
     checklist: Optional[list] = None     # [{"text": "...", "done": false}]
+    format: Optional[str] = None         # định dạng bài: video_ngan, carousel, anh... (xem posts.FORMATS)
 
 
 def _warnings(x):
@@ -1180,6 +1273,13 @@ def _check_checklist(cl):
     return json.dumps(out, ensure_ascii=False)
 
 
+def _fmt(f):
+    try:
+        return posts_mod.check_format(f)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/contents")
 def create_content(request: Request, body: ContentIn):
     if not (body.title or "").strip():
@@ -1191,9 +1291,9 @@ def create_content(request: Request, body: ContentIn):
     check_brand(request, bid)
     xid = execute(
         "INSERT INTO contents(title, brief, caption, brand_id, account_key, campaign_id, assignee, planned_at, status, "
-        "post_url, link, checklist, request_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "post_url, link, checklist, format, request_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (body.title.strip(), body.brief, body.caption, bid, body.account_key, body.campaign_id, body.assignee,
-         _check_dt(body.planned_at), status, body.post_url, body.link, _check_checklist(body.checklist),
+         _check_dt(body.planned_at), status, body.post_url, body.link, _check_checklist(body.checklist), _fmt(body.format),
          _claude_request_id(request, body.request_id), now_iso(), now_iso()))
     record("content", xid, bid, actor(request), "create", body.title.strip())
     return get_content(request, xid)
@@ -1209,6 +1309,8 @@ def update_content(request: Request, xid: int, body: ContentIn):
         data["planned_at"] = _check_dt(data["planned_at"])
     if "checklist" in data:
         data["checklist"] = _check_checklist(data["checklist"])
+    if "format" in data:
+        data["format"] = _fmt(data["format"])
     st = _check_enum(data.get("status"), CONTENT_STATUS, "status")
     who = actor(request)
     merged = {**old, **data}
@@ -1240,6 +1342,8 @@ def update_content(request: Request, xid: int, body: ContentIn):
     for k, v in data.items():
         execute(f"UPDATE contents SET {k}=?, updated_at=? WHERE id=?", (v, now_iso(), xid))
     _log_changes("content", old, data, who)
+    if "format" in data and data["format"] != old.get("format"):
+        posts_mod.set_format("content", xid, data["format"])
     if data.get("status") == "posted" and old["status"] != "posted":
         _sync_tasks_from_content(old, who)
     return get_content(request, xid)
@@ -1278,7 +1382,7 @@ def post_performance(request: Request, brand_id: Optional[str] = None, days: int
     """Bài đã đăng trong N ngày kèm số liệu & tỉ lệ tương tác, xếp theo tương tác."""
     since = (date.today() - timedelta(days=days)).isoformat()
     p = [since]
-    rows = query(f"SELECT id, title, account_key, campaign_id, planned_at, post_url, views, reach, likes, comments, "
+    rows = query(f"SELECT id, title, account_key, campaign_id, planned_at, post_url, format, views, reach, likes, comments, "
                  f"shares, saves, stats_at, stats_source FROM contents WHERE {ND} AND status='posted' "
                  f"AND substr(planned_at,1,10) >= ?" + _scope(request, brand_id, "brand_id", p), p)
     for r in rows:
@@ -1288,6 +1392,143 @@ def post_performance(request: Request, brand_id: Optional[str] = None, days: int
         r["hour"] = (r["planned_at"] or "")[11:13]
     with_stats = sorted([r for r in rows if r["stats_at"]], key=lambda r: r["engagement"], reverse=True)
     return {"days": days, "posts": with_stats, "missing_stats": [r for r in rows if not r["stats_at"]]}
+
+
+# =====================================================================
+# Số liệu từng bài & hiệu quả theo định dạng (format)
+# =====================================================================
+
+FORMAT_REPORT_TITLE = "Báo cáo format hằng tuần"
+FORMAT_REPORT_MARK = "[Báo cáo format]"
+FORMAT_REPORT_TEXT = FORMAT_REPORT_MARK + """ Phân tích hiệu quả theo ĐỊNH DẠNG bài của dự án, 7 ngày và 30 ngày qua.
+Dùng get_format_performance(days=7) và get_format_performance(days=30) (mỗi format: số bài, lượt xem TB, tương tác TB,
+tỉ lệ tương tác, % so kỳ trước; theo từng kênh; bài tốt nhất/kém nhất), thêm get_report(7) để xem follower.
+Viết báo cáo markdown NGẮN, dễ đọc cho người không chuyên:
+1. Tóm tắt 3 dòng: format nào đang hiệu quả, format nào đang đi xuống.
+2. Bảng theo từng kênh: format tốt nhất, format kém nhất, xu hướng (tăng/giảm %).
+3. Bài nổi bật và bài kém nhất: vì sao có thể như vậy (giờ đăng, chủ đề, định dạng).
+4. ĐỀ XUẤT CỤ THỂ cho tuần tới theo từng kênh: tăng/giảm/giữ format nào, mỗi tuần bao nhiêu bài mỗi format.
+Format nào ít hơn 3 bài thì ghi "ít bài, chưa đủ để kết luận". Bài chưa gắn format thì nhắc gắn. Không bịa số.
+KHÔNG tạo hay sửa mục nào."""
+
+
+def _brand_ids(request, brand_id):
+    if brand_id:
+        check_brand(request, brand_id)
+        return [brand_id]
+    return auth.allowed_brands(request)
+
+
+@app.get("/api/formats")
+def format_performance(request: Request, brand_id: Optional[str] = None, days: int = 30):
+    """Hiệu quả theo format: tổng hợp + theo từng kênh + so kỳ trước; kèm báo cáo tuần gần nhất của Claude."""
+    days = max(1, min(days, 365))
+    out = posts_mod.summary(_brand_ids(request, brand_id), days)
+    if brand_id:
+        s = one("SELECT id, enabled, weekday, time FROM schedules WHERE brand_id=? AND title=?", (brand_id, FORMAT_REPORT_TITLE))
+        out["weekly"] = bool(s and s["enabled"])
+        out["last_report"] = one("SELECT id, status, result, created_at, updated_at FROM requests WHERE brand_id=? "
+                                 "AND kind='report' AND text LIKE ? ORDER BY id DESC LIMIT 1",
+                                 (brand_id, FORMAT_REPORT_MARK + "%"))
+    return out
+
+
+@app.get("/api/posts")
+def list_posts(request: Request, brand_id: Optional[str] = None, days: int = 30, account_key: Optional[str] = None,
+               format: Optional[str] = None):
+    """Từng bài đã đăng (từ API, file import, hoặc bài trong lịch có số liệu), mới nhất trước."""
+    since = (datetime.now(timezone(timedelta(hours=7))) - timedelta(days=max(1, min(days, 365)))).strftime("%Y-%m-%dT00:00")
+    if account_key:
+        check_brand(request, _brand_of(account_key))
+    rows = posts_mod.rows(_brand_ids(request, brand_id), since, account_key=account_key)
+    if format is not None:
+        rows = [r for r in rows if (r["format"] or "") == format]
+    return rows[:500]
+
+
+class FormatIn(BaseModel):
+    format: Optional[str] = None
+
+
+@app.patch("/api/posts/{kind}/{item_id}/format")
+def set_post_format(request: Request, kind: str, item_id: int, body: FormatIn):
+    """Sửa format của một bài (kind = post: bài lấy từ nền tảng/file; content: bài trong lịch)."""
+    if kind == "post":
+        p = one("SELECT brand_id FROM posts WHERE id=?", (item_id,))
+        if not p:
+            raise HTTPException(404, "Không có bài này")
+        check_brand(request, p["brand_id"])
+    elif kind == "content":
+        _get("contents", item_id, request)
+    else:
+        raise HTTPException(400, "kind = post hoặc content")
+    try:
+        posts_mod.set_format(kind, item_id, body.format)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/posts/import")
+async def import_posts(request: Request, account_key: str = Form(...), file: UploadFile = File(...),
+                       format: str = Form("")):
+    """File CSV/Excel số liệu TỪNG BÀI (vd tải từ TikTok Studio): mỗi dòng 1 bài, có cột link/tiêu đề, ngày đăng,
+    lượt xem, thích, bình luận, chia sẻ... Import lại cùng bài sẽ cập nhật số mới."""
+    adapters = all_adapters()
+    if account_key not in adapters:
+        raise HTTPException(400, f"Tài khoản không tồn tại: {account_key}")
+    a = adapters[account_key]
+    check_brand(request, a.brand["id"])
+    name = file.filename or ""
+    if not name.lower().endswith((".csv", ".xlsx", ".xlsm", ".txt")):
+        raise HTTPException(400, "Chỉ nhận file .csv hoặc .xlsx")
+    raw = await file.read()
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(400, "File quá lớn (tối đa 10MB)")
+    try:
+        fmt = posts_mod.check_format(format) or ("video_ngan" if a.platform == "tiktok" else None)
+        r = posts_mod.import_file(raw, name, account_key, a.brand["id"], a.platform, fmt)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(400, f"Không đọc được file: {e}")
+    log("INFO", f"{actor(request)} import số liệu từng bài {account_key}: {r['saved']} bài")
+    return {"ok": True, **r}
+
+
+class BrandOnlyIn(BaseModel):
+    brand_id: str
+    enabled: Optional[bool] = None
+
+
+@app.post("/api/formats/report")
+def format_report_now(request: Request, body: BrandOnlyIn):
+    if is_claude(request):
+        raise HTTPException(403, "Claude không tự tạo yêu cầu")
+    check_brand(request, body.brand_id)
+    if one("SELECT id FROM requests WHERE brand_id=? AND kind='report' AND text LIKE ? AND status IN ('pending','processing')",
+           (body.brand_id, FORMAT_REPORT_MARK + "%")):
+        raise HTTPException(409, "Claude đang viết báo cáo format cho dự án này")
+    rid = new_request(body.brand_id, FORMAT_REPORT_TEXT, "report", actor(request))
+    return {"ok": True, "request_id": rid}
+
+
+@app.put("/api/formats/weekly")
+def format_report_weekly(request: Request, body: BrandOnlyIn):
+    """Bật/tắt: Claude tự viết báo cáo format mỗi thứ Hai 08:00."""
+    if is_claude(request):
+        raise HTTPException(403)
+    check_brand(request, body.brand_id)
+    s = one("SELECT id FROM schedules WHERE brand_id=? AND title=?", (body.brand_id, FORMAT_REPORT_TITLE))
+    on = 1 if body.enabled else 0
+    if s:
+        execute("UPDATE schedules SET enabled=?, text=? WHERE id=?", (on, FORMAT_REPORT_TEXT, s["id"]))
+    elif on:
+        execute("INSERT INTO schedules(brand_id, title, text, kind, freq, weekday, time, enabled, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)", (body.brand_id, FORMAT_REPORT_TITLE, FORMAT_REPORT_TEXT, "report",
+                                               "weekly", 0, "08:00", 1, now_iso()))
+    log("INFO", f"{actor(request)} {'bật' if on else 'tắt'} báo cáo format hằng tuần cho {body.brand_id}")
+    return {"ok": True, "weekly": bool(on)}
 
 
 # =====================================================================
@@ -2263,7 +2504,8 @@ def claude_usage(request: Request, days: int = 30):
 @app.get("/api/settings/token")
 def settings_token(request: Request):
     require_manager(request)
-    return {"token": auth.api_token(), "url": f"http://127.0.0.1:{PORT}"}
+    return {"token": auth.api_token(), "url": f"http://127.0.0.1:{PORT}",
+            "public_url": str(request.base_url).rstrip("/")}
 
 
 @app.post("/api/settings/token/rotate")

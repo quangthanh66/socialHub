@@ -1,6 +1,7 @@
 """Việc chạy nền: tự lấy số liệu cho các tài khoản có cấu hình API."""
 import threading
-from datetime import datetime, timezone
+import os
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -9,6 +10,7 @@ from .db import log, save_stat
 from .platforms import all_adapters
 
 _stats_lock = threading.Lock()
+POSTS_INTERVAL_MINUTES = int(os.getenv("POSTS_INTERVAL_MINUTES", "180"))
 
 
 def today_vn():
@@ -36,7 +38,21 @@ def collect_stats():
         _stats_lock.release()
 
 
-JOBS = {"stats": collect_stats}
+_posts_lock = threading.Lock()
+
+
+def collect_posts():
+    """Số liệu từng bài (60 ngày gần đây) cho các kênh có API."""
+    from . import posts
+    if not _posts_lock.acquire(blocking=False):
+        return {"skipped": "đang chạy"}
+    try:
+        return posts.collect(all_adapters())
+    finally:
+        _posts_lock.release()
+
+
+JOBS = {"stats": collect_stats, "posts": collect_posts}
 
 scheduler = BackgroundScheduler(timezone="UTC", job_defaults={"coalesce": True, "max_instances": 1,
                                                               "misfire_grace_time": 600})
@@ -45,6 +61,8 @@ scheduler = BackgroundScheduler(timezone="UTC", job_defaults={"coalesce": True, 
 def start():
     scheduler.add_job(collect_stats, "interval", minutes=STATS_INTERVAL_MINUTES, id="stats",
                       next_run_time=datetime.now(timezone.utc))
+    scheduler.add_job(collect_posts, "interval", minutes=POSTS_INTERVAL_MINUTES, id="posts",
+                      next_run_time=datetime.now(timezone.utc) + timedelta(seconds=20))
     scheduler.start()
     log("INFO", f"Scheduler chạy: lấy số liệu API mỗi {STATS_INTERVAL_MINUTES} phút")
 

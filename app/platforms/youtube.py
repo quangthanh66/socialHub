@@ -50,3 +50,37 @@ class YouTubeAdapter(Adapter):
         s = yt.channels().list(part="statistics", mine=True).execute()["items"][0]["statistics"]
         return {"followers": int(s.get("subscriberCount", 0)), "views_total": int(s.get("viewCount", 0)),
                 "media_count": int(s.get("videoCount", 0))}
+
+    def fetch_posts(self, since):
+        """Video đăng từ ngày since: lượt xem, thích, bình luận. Shorts (<= 3 phút) = video_ngan."""
+        import re
+        from googleapiclient.discovery import build
+        from .. import posts as P
+        yt = build("youtube", "v3", credentials=get_credentials(self.brand["id"], self.cfg), cache_discovery=False)
+        ch = yt.channels().list(part="contentDetails", mine=True).execute()["items"][0]
+        uploads = ch["contentDetails"]["relatedPlaylists"]["uploads"]
+        ids, token = [], None
+        for _ in range(6):
+            r = yt.playlistItems().list(part="contentDetails", playlistId=uploads, maxResults=50, pageToken=token).execute()
+            items = r.get("items", [])
+            ids += [i["contentDetails"]["videoId"] for i in items
+                    if (i["contentDetails"].get("videoPublishedAt") or "9")[:10] >= since.isoformat()]
+            token = r.get("nextPageToken")
+            if not token or not items or (items[-1]["contentDetails"].get("videoPublishedAt") or "9")[:10] < since.isoformat():
+                break
+        out = []
+        for i in range(0, len(ids), 50):
+            vs = yt.videos().list(part="snippet,statistics,contentDetails,liveStreamingDetails",
+                                  id=",".join(ids[i:i + 50])).execute().get("items", [])
+            for v in vs:
+                m = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", v["contentDetails"].get("duration", ""))
+                secs = sum(int(x or 0) * k for x, k in zip(m.groups(), (86400, 3600, 60, 1))) if m else 0
+                fmt = "live" if v.get("liveStreamingDetails") else ("video_ngan" if 0 < secs <= 180 else "video")
+                s = v.get("statistics", {})
+                out.append({"ext_id": v["id"], "published_at": P.to_vn(v["snippet"].get("publishedAt")),
+                            "url": (f"https://www.youtube.com/shorts/{v['id']}" if fmt == "video_ngan"
+                                    else f"https://www.youtube.com/watch?v={v['id']}"),
+                            "title": v["snippet"].get("title"), "format": fmt,
+                            "views": int(s.get("viewCount", 0)), "likes": int(s.get("likeCount", 0)),
+                            "comments": int(s.get("commentCount", 0))})
+        return out

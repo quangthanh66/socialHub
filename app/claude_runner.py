@@ -68,6 +68,9 @@ lịch... còn hiệu lực) và danh sách thành viên kèm kỹ năng.
   chỗ trống dạng [cần chốt: ...].
 - Nếu phần quy tắc thương hiệu còn trống: chỉ viết brief/khung caption, đánh dấu [cần thông tin thương hiệu].
 - Giao việc (assignee) CHỈ cho thành viên có trong danh sách, theo kỹ năng, cân khối lượng việc (list_members).
+- Dự án có thể có tài nguyên (list_project_files, read_project_file): đọc file hướng dẫn trong đó (vd mục "Cách sản
+  xuất nội dung") để giao việc đúng người, đúng công cụ. Bạn đang chạy trên máy chủ: KHÔNG sản xuất/chạy code; việc
+  sản xuất giao cho nhân viên (ghi rõ cách làm, file nào trong tài nguyên vào mô tả việc).
 - Không dùng từ ngữ tuyệt đối/khó chứng minh theo luật quảng cáo (nhất, số 1, duy nhất, 100%, cam kết...).
 - SocialHub không đăng bài. Bạn không được đặt bài sang "ready"/"posted" hay việc sang "done" (người duyệt làm).
 - Mọi mục tạo/sửa phải truyền request_id={root}.
@@ -88,13 +91,15 @@ KIND_PROMPTS = {
 </yeu_cau>
 Cách làm:
 1. Đọc hiện trạng: list_accounts (kênh của dự án), list_campaigns, list_tasks, list_content_plan (từ hôm nay),
-   get_post_performance (bài nào/giờ nào/định dạng nào hiệu quả 30 ngày qua) để học từ kết quả cũ, tránh trùng lịch.
+   get_post_performance (bài nào/giờ nào hiệu quả 30 ngày qua), get_format_performance (format nào đang lên/xuống
+   từng kênh) để học từ kết quả cũ, tránh trùng lịch.
 2. Tự phân tích: mục tiêu, khoảng thời gian, kênh, khối lượng, người phụ trách. Thiếu điều cốt lõi thì hỏi bổ sung
    (xem quy tắc HỎI BỔ SUNG); thiếu chi tiết nhỏ thì giả định hợp lý và ghi rõ.
 {preview_rule}""",
     "plan_create": """3. Đợt có thời hạn thì tạo 1 chiến dịch (create_campaign) kèm KPI đo được nếu yêu cầu có mục tiêu
    (kpis: followers_gain / posts / post_views / post_engagement).
-4. Mỗi bài = create_content: planned_at 'YYYY-MM-DDTHH:MM', account_key đúng kênh, brief (ý tưởng, định dạng), caption gợi ý,
+4. Mỗi bài = create_content: planned_at 'YYYY-MM-DDTHH:MM', account_key đúng kênh, format (video_ngan, video,
+   carousel, anh, chu, link, live, story; ưu tiên format đang hiệu quả theo get_format_performance), brief (ý tưởng), caption gợi ý,
    status "drafting", checklist các việc cần xác nhận theo quy tắc dự án (vd "Ảnh thật tại quán").
    Việc chuẩn bị = create_task với content_id của bài đó, due_date trước ngày đăng 1-3 ngày, assignee theo kỹ năng.
    Rải đều, tối đa 2 bài/kênh/ngày, không xếp vào quá khứ. Tối đa {max_items} mục. Không xóa gì.
@@ -127,7 +132,7 @@ Cách làm:
 {text}
 </yeu_cau>
 Cách làm: dùng get_report(days, brand_id) (chỉ số theo kỳ, có so với kỳ trước; follower là cộng dồn, các chỉ số khác
-là tổng theo ngày), get_post_performance, list_campaigns (KPI), list_tasks (việc trễ theo người), list_content_plan.
+là tổng theo ngày), get_post_performance, get_format_performance (hiệu quả theo định dạng bài), list_campaigns (KPI), list_tasks (việc trễ theo người), list_content_plan.
 KHÔNG tạo/sửa mục nào. Viết báo cáo vào summary bằng markdown ngắn gọn: tóm tắt 3 dòng, số liệu chính từng kênh
 (tăng/giảm, % so kỳ trước), bài tốt nhất/kém nhất và vì sao có thể, tiến độ KPI, việc trễ theo người, 3 đề xuất cụ thể.
 Số nào không có dữ liệu thì nói rõ, không bịa.""",
@@ -199,7 +204,8 @@ def process(rid):
     root = req["parent_id"] or req["id"]
     token = auth.new_run_token(req["brand_id"], root)
     env = {**os.environ, "SOCIALHUB_URL": f"http://127.0.0.1:{PORT}", "SOCIALHUB_TOKEN": token,
-           "SOCIALHUB_ACTOR": f"Claude (YC #{root})", "PYTHONIOENCODING": "utf-8"}
+           "SOCIALHUB_ACTOR": f"Claude (YC #{root})", "PYTHONIOENCODING": "utf-8",
+           "SOCIALHUB_ON_SERVER": "1"}
     cmd = [exe, "-p", build_prompt(req, brand), "--output-format", "json", "--no-session-persistence",
            "--strict-mcp-config", "--mcp-config", str(_mcp_config()),
            "--tools", "", "--allowedTools", "mcp__socialhub", "--permission-mode", "dontAsk"]

@@ -27,6 +27,24 @@
 ## Mục tiêu hiện tại
 - Vd: +1.000 follower TikTok trong tháng này.
 
+## Cách sản xuất nội dung
+(Mỗi loại nội dung một mục. Ghi đủ để người khác hoặc Claude ở máy khác làm tiếp được.)
+- Loại nội dung: vd Video ngắn TikTok/Reels
+  - Người phụ trách: vd Lan
+  - Công cụ: vd Remotion (code trong thư mục `video/`), CapCut, Canva, Python, ElevenLabs...
+  - Cần cài trên máy: vd Node.js 20, ffmpeg. Lệnh cài: `npm install` trong thư mục `video/`
+  - Cách làm: vd sửa `video/data/tap.json`, chạy `npm run render`, file ra ở `video/out/`
+  - Tài khoản/khóa cần có: vd ELEVENLABS_API_KEY (mỗi máy tự giữ trong file .env, KHÔNG để trong gói)
+  - Đầu ra: định dạng, kích thước (vd MP4 1080x1920, 30-60 giây)
+- Loại nội dung: vd Ảnh carousel Instagram
+  - Người phụ trách / Công cụ / Cách làm / Đầu ra: ...
+
+## Tài nguyên trong gói
+(Khi import bằng file .zip: mô tả các thư mục chính.)
+- `video/`: code tạo video
+- `assets/`: logo, font, nhạc nền
+- `scripts/`: kịch bản đã làm
+
 ## Điều cần tránh
 - Không tự đưa giá, mã giảm giá khi chưa được duyệt.
 - Không so sánh, chê đối thủ.

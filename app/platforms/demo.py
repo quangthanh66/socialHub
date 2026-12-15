@@ -67,3 +67,39 @@ class DemoAdapter(Adapter):
             for m, v in s.items():
                 save_stat(self.account_key, day, m, v, "demo")
         return s
+
+    # (format, hệ số lượt xem, xu hướng 30 ngày gần đây) — có format lên, có format xuống để thử bảng so sánh
+    POST_MIX = {
+        "facebook": [("video_ngan", 1.6, 1.35), ("anh", 0.7, 0.75), ("carousel", 1.0, 0.95), ("link", 0.35, 0.8)],
+        "instagram": [("video_ngan", 2.2, 1.3), ("carousel", 1.3, 0.6), ("anh", 0.6, 0.9), ("story", 0.4, 1.0)],
+        "tiktok": [("video_ngan", 1.0, 1.1), ("carousel", 0.7, 1.5), ("live", 0.5, 0.8)],
+        "youtube": [("video_ngan", 1.4, 1.2), ("video", 0.8, 0.85), ("live", 0.5, 1.0)],
+    }
+    TITLES = ["Mẹo nhỏ mỗi ngày", "Hậu trường", "Khách hàng nói gì", "Sản phẩm mới", "Hỏi đáp nhanh",
+              "Câu chuyện thương hiệu", "Ưu đãi cuối tuần", "Top 3 lựa chọn", "Trước & sau", "Một ngày làm việc"]
+
+    def fetch_posts(self, since):
+        """Bài giả 60 ngày (ổn định giữa các lần chạy) để thử bảng hiệu quả theo format."""
+        mix = self.POST_MIX.get(self.platform)
+        if not mix:
+            return []
+        base = {"facebook": 3000, "instagram": 2500, "tiktok": 12000, "youtube": 2000}[self.platform]
+        out, today = [], date.today()
+        for d in range((today - since).days, 0, -1):          # tới hôm qua, không tạo bài ở tương lai
+            day = today - timedelta(days=d)
+            for slot in range(2):
+                rng = random.Random(f"{self.account_key}:{day}:{slot}")
+                if rng.random() > 0.45:
+                    continue
+                fmt, mult, trend = rng.choice(mix)
+                if d <= 30:
+                    mult *= trend
+                views = int(base * mult * rng.uniform(0.5, 1.6) * (0.6 if d < 2 else 1))
+                er = rng.uniform(0.03, 0.09) * (1.2 if fmt in ("video_ngan", "carousel") else 1)
+                out.append({"ext_id": f"demo-{day}-{slot}", "url": f"https://example.com/{self.account_key}/{day}/{slot}",
+                            "published_at": f"{day}T{rng.choice(['08', '11', '19', '20', '21'])}:00",
+                            "title": f"{rng.choice(self.TITLES)} (dữ liệu giả)", "format": fmt,
+                            "views": views, "reach": int(views * 0.8), "likes": int(views * er * 0.7),
+                            "comments": int(views * er * 0.1), "shares": int(views * er * 0.1),
+                            "saves": int(views * er * 0.1)})
+        return out

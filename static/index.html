@@ -259,7 +259,7 @@
 
 <header>
   <h1><i></i><span>SocialHub<small>Quản lý marketing</small></span></h1>
-  <div id="projects"></div><input type="file" id="pjFile" accept=".md,.markdown,.txt" hidden>
+  <div id="projects"></div><input type="file" id="pjFile" accept=".md,.markdown,.txt,.zip" hidden>
   <button class="icobtn" id="themeBtn" title="Đổi tông màu giao diện" onclick="openTheme()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
   <div id="userBox"></div>
 </header>
@@ -402,13 +402,20 @@
     <div class="row" style="margin-bottom:12px">
       <select id="rDays" class="auto"><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="90">90 ngày</option></select>
       <select id="rMetric" class="auto"></select>
-      <button class="b auto mgr" onclick="runJob('stats')">Cập nhật số liệu từ API</button>
+      <button class="b auto mgr" onclick="runJob('stats').then(() => runJob('posts'))">Cập nhật số liệu từ API</button>
       <span></span>
     </div>
     <div id="anomalies"></div>
     <div class="card"><h3>Diễn biến theo kênh</h3><div class="chart-box"><canvas id="chartMetric"></canvas></div></div>
     <div class="card" style="margin-top:16px"><h3>Chi tiết theo kênh <span class="small mute" id="repNote"></span></h3><div class="tw" id="reportTable"></div></div>
-    <div class="card" style="margin-top:16px"><h3>Hiệu quả từng bài (30 ngày)</h3><div class="tw" id="postPerf"></div></div>
+    <div class="card" style="margin-top:16px"><h3>Hiệu quả theo định dạng <span class="small mute" id="fmtNote"></span></h3><div id="fmtBox"></div></div>
+    <div class="card" style="margin-top:16px"><h3>Claude phân tích format</h3><div id="fmtReport"></div></div>
+    <div class="card" style="margin-top:16px"><h3>Định dạng theo từng kênh</h3><div class="tw" id="fmtByAcc"></div></div>
+    <div class="card" style="margin-top:16px">
+      <h3>Từng bài <span class="small mute" id="postNote"></span></h3>
+      <div class="row" style="margin-bottom:10px"><select id="pAcc" class="auto"></select><select id="pFmt" class="auto"></select><span></span></div>
+      <div class="tw" id="postPerf"></div>
+    </div>
     <div class="grid g2" style="margin-top:16px">
       <div class="card">
         <h3>Nhập số liệu kênh</h3>
@@ -427,10 +434,11 @@
         <p class="small mute">Nhập lại cùng ngày sẽ ghi đè (dùng để sửa số sai).</p>
       </div>
       <div class="card">
-        <h3>Import file CSV</h3>
-        <p class="small mute" style="margin-top:0">Ví dụ file tải từ TikTok Studio → Analytics. Cần một cột ngày (Date/Ngày) và mỗi chỉ số một cột.</p>
+        <h3>Import file số liệu</h3>
+        <label>Loại file</label><select id="iKind"><option value="posts">Số liệu TỪNG BÀI (mỗi dòng 1 bài/video)</option><option value="days">Số liệu kênh THEO NGÀY (mỗi dòng 1 ngày)</option></select>
+        <p class="small mute" id="iHint" style="margin:6px 0 0"></p>
         <label>Kênh</label><select id="iAccount" class="accSel"></select>
-        <label>File</label><input type="file" id="iFile" accept=".csv,text/csv">
+        <label>File (.csv hoặc .xlsx)</label><input type="file" id="iFile" accept=".csv,.xlsx,text/csv">
         <button class="b p" id="iSave" style="margin-top:12px">Import</button>
       </div>
     </div>
@@ -440,6 +448,7 @@
   <section id="tab-project" class="hidden">
     <div class="grid g4" id="pjKpis"></div>
     <div class="card" style="margin-top:16px"><h3>Tài khoản / kênh</h3><div class="tw" id="pjAccounts"></div></div>
+    <div class="card" style="margin-top:16px"><h3>Tài nguyên dự án</h3><div id="pjFiles"></div></div>
     <div class="grid g2" style="margin-top:16px;align-items:start">
       <div class="card">
         <div class="row" style="margin-bottom:8px"><h3 class="auto" style="margin:0">Thông tin & quy tắc thương hiệu</h3><span></span>
@@ -466,7 +475,8 @@
           <ul class="rules">
             <li>Tool <b>không đăng bài</b>, không trả lời comment hay tin nhắn. Người phụ trách tự đăng trên app rồi dán link, chọn "Đã đăng".</li>
             <li>Bài phải qua <b>Chờ duyệt → Đã duyệt</b> (quản lý duyệt). Caption còn chỗ trống [ ] hoặc checklist chưa xong thì không duyệt được. Sửa caption sau khi duyệt phải duyệt lại.</li>
-            <li>Claude chỉ dùng công cụ của SocialHub, không đụng file/chương trình khác; không tự duyệt, không tự đánh dấu Xong/Đã đăng; mỗi yêu cầu tối đa 40 mục.</li>
+            <li>Claude chạy trên máy chủ chỉ dùng công cụ của SocialHub, không đụng file/chương trình khác; không tự duyệt, không tự đánh dấu Xong/Đã đăng; mỗi yêu cầu tối đa 40 mục.</li>
+            <li>Tài nguyên dự án (file zip) chỉ được <b>lưu</b> trên máy chủ, không bao giờ chạy ở đó. Sản xuất (chạy code, dựng video…) làm trên máy nhân viên; xong thì ghi kết quả/link vào việc để hub ghi nhận.</li>
             <li>Giá, ưu đãi, ngày giờ: Claude chỉ lấy từ "Thông tin đã chốt".</li>
             <li>Đọc số liệu qua trình duyệt: chỉ trang thống kê của chính các kênh trên, tối đa 1 lần/kênh/ngày, không nhập mật khẩu.</li>
             <li>Xóa là vào thùng rác 30 ngày, khôi phục được ở Cài đặt.</li>
@@ -485,8 +495,9 @@
     <div class="card mgrOnly" style="margin-top:16px">
       <div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Dự án & kênh</h3>
         <span class="auto" style="display:flex;gap:6px"><a class="b sm auto" href="/static/du_an_mau.md" download="du_an_mau.md">Tải file mẫu</a>
-        <button class="b p sm auto" onclick="pickProjectFile()">📄 Import dự án (.md)</button></span></div>
-      <p class="small mute" style="margin:6px 0 0">Thêm dự án bằng 1 file .md: dòng đầu <code># Tên dự án</code>, các dòng <code>- Facebook: link</code>, <code>- TikTok: @tên</code>… Import file cùng tên dự án = cập nhật.</p>
+        <button class="b sm auto" onclick="copyAiPrompt()">Prompt cho AI</button>
+        <button class="b p sm auto" onclick="pickProjectFile()">📦 Import dự án (.md / .zip)</button></span></div>
+      <p class="small mute" style="margin:6px 0 0">Thêm dự án bằng 1 file <b>.md</b> (thông tin + kênh), hoặc 1 file <b>.zip</b> gồm file .md đó và tài nguyên (code tạo video, ảnh, font, template…). Import cùng tên dự án = cập nhật. Hub chỉ lưu tài nguyên để Claude ở máy nhân viên tải về sản xuất, không chạy file nào; file khóa bí mật (.env, *.pem, credentials…) tự bị bỏ. <b>Prompt cho AI</b>: sao chép câu lệnh nhờ AI đang làm dự án đóng gói đúng mẫu.</p>
       <div class="tw" id="stProjects" style="margin-top:10px"></div>
     </div>
     <div class="card mgrOnly" style="margin-top:16px">
@@ -543,6 +554,8 @@ const SRC = {api:'API', manual:'Nhập tay', browser:'Claude/trình duyệt', cs
 const PL = {facebook:'Facebook', instagram:'Instagram', youtube:'YouTube', tiktok:'TikTok', demo:'Demo'};
 const MN = {followers:'Follower', reach:'Lượt tiếp cận', views:'Lượt xem', views_total:'Tổng lượt xem', likes:'Lượt thích',
             comments:'Bình luận', shares:'Chia sẻ', saves:'Lượt lưu', profile_views:'Lượt xem hồ sơ', media_count:'Số bài/video', engagements:'Tương tác'};
+const FMT = {video_ngan:'Video ngắn', video:'Video dài/thường', carousel:'Carousel/album', anh:'Ảnh đơn', chu:'Chỉ chữ', link:'Chia sẻ link', live:'Livestream', story:'Story', khac:'Khác'};
+const fmtName = f => f ? (FMT[f] || f) : 'Chưa gắn';
 const chip = (s, map, cls) => `<span class="chip s-${cls||s}">${esc((map||{})[s] ?? s)}</span>`;
 let BRANDS = [], ACC = {}, ALLACC = {}, CAMPS = [], MEMBERS = [], ALLMEMBERS = [], charts = {};
 let ME = null, LOGIN = false, ROLE = 'manager', GATE = false, GATE_ON = false;
@@ -1036,6 +1049,7 @@ async function openContent(id){
     <label>Tiêu đề</label><input id="xTitle" value="${esc(x.title||'')}">
     <div class="row"><div><label>Kênh</label><select id="xAccount">${accOptions(ctx.acc, x.account_key, false)}</select></div><div><label>Thời gian đăng (giờ VN)</label><input type="datetime-local" id="xWhen" value="${x.planned_at||''}"></div></div>
     <div class="row"><div><label>Người phụ trách</label><select id="xAssignee">${memberOpts(x.assignee, ctx.mem)}</select></div><div><label>Chiến dịch</label><select id="xCampaign">${campOptions(ctx.camps, x.campaign_id)}</select></div></div>
+    <label>Định dạng</label><select id="xFormat"><option value="">— chưa chọn —</option>${opts(FMT, x.format||'')}</select>
     ${id ? '' : `<label>Trạng thái</label><select id="xStatus">${opts({idea:'Ý tưởng', drafting:'Đang soạn', review:'Chờ duyệt'}, 'idea')}</select>`}
     <label>Ý tưởng / brief</label><textarea id="xBrief">${esc(x.brief||'')}</textarea>
     <label>Caption</label><textarea id="xCaption" style="min-height:150px">${esc(x.caption||'')}</textarea>
@@ -1055,7 +1069,7 @@ function renderCl(){ $('#clBox').innerHTML = window._cl.length ? window._cl.map(
 function clAdd(){ const t = $('#clNew').value.trim(); if (!t) return; window._cl.push({text: t, done: false}); $('#clNew').value = ''; renderCl(); }
 async function saveContent(id){
   const body = {title: $('#xTitle').value.trim(), account_key: $('#xAccount').value || null, planned_at: $('#xWhen').value || null, assignee: $('#xAssignee').value || null,
-    campaign_id: +$('#xCampaign').value || null, brief: $('#xBrief').value, caption: $('#xCaption').value, link: $('#xLink').value.trim() || null, checklist: window._cl};
+    campaign_id: +$('#xCampaign').value || null, brief: $('#xBrief').value, caption: $('#xCaption').value, link: $('#xLink').value.trim() || null, checklist: window._cl, format: $('#xFormat').value || null};
   if (!body.title) return toast('Nhập tiêu đề');
   try { if (id) { await api(`/api/contents/${id}`, J('PATCH', body)); toast('Đã lưu'); openContent(id); }
     else { const x = await api('/api/contents', J('POST', {...body, brand_id: BRAND, status: $('#xStatus').value})); toast('Đã tạo'); openContent(x.id); } } catch(e){ toast(e.message); } }
@@ -1093,12 +1107,64 @@ async function loadStats(){
       <td>${f ? num(f.last) : '—'}</td><td>${f ? `<span style="color:${f.change>=0?'var(--ok)':'var(--bad)'}">${f.change>=0?'+':''}${num(f.change)}</span>` + (f.prev_change!=null?` <span class="small mute">(kỳ trước ${f.prev_change>=0?'+':''}${num(f.prev_change)})</span>`:'') : '—'}</td>
       <td class="small">${Object.values(m).filter(x => x.type==='daily').map(x => `${MN[x.metric]||x.metric}: <b>${num(x.total)}</b> ${pct(x.change_pct)}`).join('<br>')}</td>
       <td>${pub[k]||0}</td></tr>`; }).join('') + '</table>';
-  $('#postPerf').innerHTML = (perf.posts.length ? '<table><tr><th>Bài</th><th>Kênh</th><th>Đăng</th><th>Lượt xem</th><th>Tương tác</th><th>Tỉ lệ</th></tr>' +
-    perf.posts.map((p, i) => `<tr style="cursor:pointer" onclick="openContent(${p.id})"><td>${i<3?'🏆 ':''}${esc(p.title)}</td><td>${dot(p.account_key)}</td><td class="small">${fmtDay(p.planned_at)} ${p.hour}h</td>
-      <td>${num(p.views)}</td><td>${num(p.engagement)}</td><td>${p.engagement_rate!=null?(p.engagement_rate*100).toFixed(1)+'%':'—'}</td></tr>`).join('') + '</table>'
-    : '<span class="mute small">Chưa có bài nào có số liệu.</span>') +
-    (perf.missing_stats.length ? `<p class="small">Chưa có số liệu: ${perf.missing_stats.map(p => `<a href="#" onclick="openContent(${p.id});return false">${esc(p.title)}</a>`).join(', ')}</p>` : '');
+  PERF_MISSING = perf.missing_stats;
+  loadFormats(); loadPosts();
 }
+let PERF_MISSING = [];
+const pctTxt = v => v == null ? '<span class="mute">—</span>' : `<span style="color:${v>=0?'var(--ok)':'var(--bad)'}">${v>=0?'▲ +':'▼ '}${(v*100).toFixed(0)}%</span>`;
+const rate = v => v == null ? '—' : (v*100).toFixed(1) + '%';
+async function loadFormats(){
+  const days = $('#rDays').value;
+  let d; try { d = await api('/api/formats?' + bq(new URLSearchParams({days}))); } catch(e){ $('#fmtBox').innerHTML = `<span class="mute small">${esc(e.message)}</span>`; return; }
+  $('#fmtNote').textContent = `· ${days} ngày qua, so với ${days} ngày trước`;
+  const rows = d.by_format.filter(x => x.cur).sort((a, b) => (b.cur.avg_engagement||0) - (a.cur.avg_engagement||0));
+  const maxE = Math.max(1, ...rows.map(x => x.cur.avg_engagement || 0));
+  $('#fmtBox').innerHTML = rows.length ? '<div class="tw"><table><tr><th>Định dạng</th><th>Số bài</th><th>Xem TB</th><th>Tương tác TB</th><th>Tỉ lệ</th><th>So kỳ trước</th></tr>' +
+    rows.map(x => `<tr><td><b>${esc(fmtName(x.format))}</b><div class="bar" style="margin-top:6px;width:120px"><i style="width:${Math.round(100*(x.cur.avg_engagement||0)/maxE)}%"></i></div></td>
+      <td>${x.cur.n}${x.cur.n<3?' <span class="small mute">(ít)</span>':''}</td><td>${num(Math.round(x.cur.avg_views||0))}</td><td>${num(Math.round(x.cur.avg_engagement))}</td><td>${rate(x.cur.engagement_rate)}</td><td>${pctTxt(x.trend)}</td></tr>`).join('') + '</table></div>' +
+    (d.untagged ? `<p class="small" style="margin-bottom:0">⚠ ${d.untagged} bài chưa gắn định dạng: chọn ở bảng "Từng bài" bên dưới để so sánh chính xác hơn.</p>` : '')
+    : '<p class="mute small">Chưa có bài nào có số liệu trong kỳ. Kênh có API sẽ tự lấy; TikTok thì import file số liệu từng bài ở cuối trang.</p>';
+  const byAcc = {}; d.by_account.forEach(x => { if (x.cur) (byAcc[x.account_key] ??= []).push(x); });
+  $('#fmtByAcc').innerHTML = Object.keys(byAcc).length ? '<table><tr><th>Kênh</th><th>Định dạng (số bài · tương tác TB · so kỳ trước)</th><th>Hiệu quả nhất</th></tr>' +
+    Object.entries(byAcc).map(([k, xs]) => { xs.sort((a, b) => (b.cur.avg_engagement||0) - (a.cur.avg_engagement||0)); const best = d.best_by_account[k];
+      return `<tr><td><div style="display:flex;gap:8px;align-items:center">${dot(k)}<span>${esc(accLabel(k))}</span></div></td>
+      <td class="small">${xs.map(x => `${esc(fmtName(x.format))}: ${x.cur.n} bài · <b>${num(Math.round(x.cur.avg_engagement))}</b> ${pctTxt(x.trend)}`).join('<br>')}</td>
+      <td>${best ? `<span class="chip s-ready">${esc(fmtName(best.format))}</span>` : '<span class="small mute">chưa đủ bài</span>'}</td></tr>`; }).join('') + '</table>'
+    : '<span class="mute small">Chưa có dữ liệu.</span>';
+  renderFmtReport(d);
+}
+function renderFmtReport(d){
+  const el = $('#fmtReport');
+  if (!BRAND) { el.innerHTML = '<p class="mute small" style="margin:0">Chọn một dự án ở thanh trên để Claude phân tích format và đề xuất cho tuần tới.</p>'; return; }
+  const r = d.last_report, busy = r && ['pending','processing'].includes(r.status);
+  el.innerHTML = `<p class="small mute" style="margin-top:0">Claude đọc số liệu từng bài, chỉ ra format nào đang lên/xuống ở từng kênh và đề xuất tuần tới đăng gì.</p>
+    <div class="row" style="margin-bottom:10px"><button class="b p auto" ${busy?'disabled':''} onclick="fmtReportNow()">${busy?'<span class="spin"></span>Claude đang viết…':'Viết báo cáo ngay'}</button>
+      <label class="auto" style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" ${d.weekly?'checked':''} onchange="fmtWeekly(this.checked)"> Tự viết mỗi thứ Hai 8:00</label><span></span></div>
+    ${r && r.result ? `<div class="small mute">Báo cáo ${fmtTs(r.updated_at)}${r.status==='error'?' · lỗi':''}</div><div class="res md" style="max-height:420px;overflow:auto">${md(r.result)}</div>` : (busy ? '' : '<p class="mute small">Chưa có báo cáo nào.</p>')}`;
+  if (busy) { clearTimeout(renderFmtReport._t); renderFmtReport._t = setTimeout(loadFormats, 15000); }
+}
+async function fmtReportNow(){ try { await api('/api/formats/report', J('POST', {brand_id: BRAND})); toast('Đã gửi cho Claude, thường mất 1–3 phút'); loadFormats(); } catch(e){ toast(e.message); } }
+async function fmtWeekly(on){ try { await api('/api/formats/weekly', J('PUT', {brand_id: BRAND, enabled: on})); toast(on ? 'Đã bật: mỗi thứ Hai 8:00' : 'Đã tắt'); } catch(e){ toast(e.message); } }
+async function loadPosts(){
+  const days = Math.max(30, +$('#rDays').value);
+  const accs = Object.keys(ACC), curA = $('#pAcc').value, curF = $('#pFmt').options.length ? $('#pFmt').value : '*';
+  $('#pAcc').innerHTML = '<option value="">Mọi kênh</option>' + accs.map(k => `<option value="${k}" ${k===curA?'selected':''}>${esc(accLabel(k))}</option>`).join('');
+  $('#pFmt').innerHTML = '<option value="*">Mọi định dạng</option><option value="">Chưa gắn</option>' + opts(FMT, '');
+  $('#pFmt').value = curF;
+  const q = bq(new URLSearchParams({days})); if ($('#pAcc').value) q.set('account_key', $('#pAcc').value); if ($('#pFmt').value !== '*') q.set('format', $('#pFmt').value);
+  const ps = await api('/api/posts?' + q);
+  $('#postNote').textContent = `· ${days} ngày qua · ${ps.length} bài`;
+  $('#postPerf').innerHTML = (ps.length ? '<table><tr><th>Bài</th><th>Kênh</th><th>Định dạng</th><th>Đăng</th><th>Lượt xem</th><th>Tương tác</th><th>Tỉ lệ</th><th>Nguồn</th></tr>' +
+    ps.slice(0, 200).map(p => `<tr><td>${p.content_id ? `<a href="#" onclick="openContent(${p.content_id});return false">${esc(p.title||'(không tiêu đề)')}</a>` : p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title||'(không tiêu đề)')}</a>` : esc(p.title||'(không tiêu đề)')}</td>
+      <td>${dot(p.account_key)}</td>
+      <td><select class="auto" style="min-width:130px" onchange="setPostFormat('${p.kind}', ${p.id}, this.value)"><option value="">— chưa gắn —</option>${opts(FMT, p.format||'')}</select></td>
+      <td class="small">${fmtTs(p.published_at)}</td><td>${num(p.views ?? p.reach)}</td><td>${num(p.engagement)}</td><td>${rate(p.engagement_rate)}</td><td class="small">${SRC[p.source]||p.source||''}</td></tr>`).join('') + '</table>' +
+    (ps.length > 200 ? `<p class="small mute">Hiện 200/${ps.length} bài mới nhất. Lọc theo kênh/định dạng để xem thêm.</p>` : '')
+    : '<span class="mute small">Không có bài nào.</span>') +
+    (PERF_MISSING.length ? `<p class="small">Bài trong lịch đã đăng nhưng chưa có số liệu: ${PERF_MISSING.map(p => `<a href="#" onclick="openContent(${p.id});return false">${esc(p.title)}</a>`).join(', ')}</p>` : '');
+}
+async function setPostFormat(kind, id, f){ try { await api(`/api/posts/${kind}/${id}/format`, J('PATCH', {format: f || null})); toast('Đã lưu định dạng'); loadFormats(); } catch(e){ toast(e.message); } }
+$('#pAcc').onchange = loadPosts; $('#pFmt').onchange = loadPosts;
 $('#rDays').onchange = loadStats; $('#rMetric').onchange = loadStats;
 async function delStat(k, day, metric){ if (!confirm('Xóa giá trị này?')) return; await api(`/api/stats?account_key=${encodeURIComponent(k)}&day=${day}&metric=${metric}`, {method:'DELETE'}); loadStats(); }
 $('#mSave').onclick = async () => {
@@ -1106,9 +1172,16 @@ $('#mSave').onclick = async () => {
   if (!$('#mAccount').value || !Object.keys(metrics).length) return toast('Chọn kênh và nhập ít nhất 1 số');
   try { await api('/api/stats', J('POST', {account_key: $('#mAccount').value, day: $('#mDay').value, metrics, source:'manual'}));
     ['followers','views','likes','comments','shares','profile_views'].forEach(m => $('#m_'+m).value=''); toast('Đã lưu'); await loadMeta(); loadStats(); } catch(e){ toast(e.message); } };
+const I_HINT = {posts: 'Ví dụ TikTok Studio → Phân tích → Nội dung → Tải dữ liệu. Mỗi dòng 1 bài: link hoặc tiêu đề, ngày đăng, lượt xem, thích, bình luận, chia sẻ… Import lại cùng bài sẽ cập nhật số mới. Bài TikTok mặc định là "Video ngắn".',
+  days: 'Ví dụ TikTok Studio → Phân tích → Tổng quan → Tải dữ liệu. Cần một cột ngày (Date/Ngày) và mỗi chỉ số một cột.'};
+$('#iKind').onchange = () => { $('#iHint').textContent = I_HINT[$('#iKind').value]; }; $('#iKind').onchange();
 $('#iSave').onclick = async () => { const f = $('#iFile').files[0]; if (!f || !$('#iAccount').value) return toast('Chọn kênh và file');
   const fd = new FormData(); fd.append('account_key', $('#iAccount').value); fd.append('file', f);
-  try { const r = await api('/api/stats/import', {method:'POST', body: fd}); toast(`Đã import ${r.saved} giá trị` + (r.bad_rows?`, ${r.bad_rows} dòng lỗi ngày`:'')); $('#iFile').value=''; await loadMeta(); loadStats(); } catch(e){ toast(e.message); } };
+  const perPost = $('#iKind').value === 'posts';
+  if (!perPost && !/\.csv$/i.test(f.name)) return toast('Số liệu theo ngày: chỉ nhận file .csv');
+  try { const r = await api(perPost ? '/api/posts/import' : '/api/stats/import', {method:'POST', body: fd});
+    toast(perPost ? `Đã import ${r.saved} bài` + (r.skipped ? `, bỏ qua ${r.skipped} dòng trống` : '') : `Đã import ${r.saved} giá trị` + (r.bad_rows?`, ${r.bad_rows} dòng lỗi ngày`:''));
+    $('#iFile').value=''; await loadMeta(); loadStats(); } catch(e){ toast(e.message); } };
 
 // ---------------- thông tin dự án ----------------
 let KN = null, CREDS = {};
@@ -1147,8 +1220,20 @@ async function saveCred(k, clearPw){
   const body = {username: $('#crUser').value, note: $('#crNote')?.value ?? ''};
   if (clearPw) body.password = ''; else if ($('#crNew').value) body.password = $('#crNew').value;
   try { await api(`/api/credentials/${encodeURIComponent(k)}`, J('PUT', body)); toast('Đã lưu'); closeModal(); loadProject(); } catch(e){ toast(e.message); } }
+async function loadProjectFiles(bid){
+  const el = $('#pjFiles'); if (!el) return;
+  let d; try { d = await api(`/api/brands/${bid}/files`); } catch(e){ el.innerHTML = `<span class="mute small">${esc(e.message)}</span>`; return; }
+  if (!d.total) { el.innerHTML = `<p class="small mute" style="margin:0">Chưa có. Import file <b>.zip</b> của dự án (Cài đặt → Dự án & kênh, hoặc nút dưới) để lưu code tạo video, ảnh, template… cho Claude ở máy nhân viên tải về sản xuất.</p>
+    <button class="b sm" style="margin-top:8px" onclick="pickProjectFile()">📦 Import gói .zip</button>`; return; }
+  const i = d.info || {};
+  el.innerHTML = `<div class="row" style="align-items:center;margin-bottom:8px"><span class="small">${num(d.total)} file · ${fmtSize(i.size||0)}${i.imported_at ? ` · cập nhật ${fmtTs(i.imported_at)} bởi ${esc(i.imported_by||'')}` : ''}${i.filename ? ` · từ <code>${esc(i.filename)}</code>` : ''}</span><span></span>
+      ${d.zip ? `<a class="b sm auto p" href="${d.zip}">⬇ Tải cả gói (.zip)</a>` : ''}<button class="b sm auto" onclick="pickProjectFile()">Cập nhật gói</button></div>
+    <p class="small mute" style="margin:0 0 8px">Claude ở máy nhân viên (đã kết nối hub) tự đọc/tải gói này. Ví dụ nói với Claude: <i>"Tải tài nguyên dự án ${esc(B().name)} về máy, đọc hướng dẫn rồi làm việc #…, xong ghi kết quả vào hub."</i></p>
+    <details><summary class="small" style="cursor:pointer">Xem danh sách file</summary><div class="tw" style="max-height:360px;overflow:auto;margin-top:6px"><table>${d.files.slice(0, 500).map(f => `<tr><td class="small"><a href="/api/brands/${bid}/file?path=${encodeURIComponent(f.path)}">${esc(f.path)}</a></td><td class="small mute" style="text-align:right">${fmtSize(f.size)}</td></tr>`).join('')}</table>${d.total > 500 ? `<p class="small mute">… và ${d.total - 500} file khác (tải cả gói để xem đủ).</p>` : ''}</div></details>`;
+}
 async function loadProject(){
   const b = B(); if (!b.id) return;
+  loadProjectFiles(b.id);
   const [kn, ov, cr] = await Promise.all([api(`/api/brands/${b.id}/knowledge`), api('/api/overview?' + bq()), api(`/api/brands/${b.id}/credentials`).catch(() => [])]);
   CREDS = Object.fromEntries(cr.map(c => [c.account_key, c]));
   KN = kn;
@@ -1223,24 +1308,43 @@ async function loadSettings(){
     <button class="b p sm" onclick="backupNow()">Sao lưu ngay</button>
     ${bk.backups.length ? '<table style="margin-top:8px">' + bk.backups.map(b => `<tr><td class="small">${esc(b.name)}</td><td class="small">${(b.size/1024).toFixed(0)} KB</td><td><button class="b sm" onclick="restoreBackup('${esc(b.name)}')">Khôi phục</button></td></tr>`).join('') + '</table>' : ''}`;
   const cfg = JSON.stringify({mcpServers: {socialhub: {command: 'C:\\…\\socialhub\\.venv\\Scripts\\python.exe', args: ['C:\\…\\socialhub\\mcp_server.py'], env: {SOCIALHUB_URL: tk.url, SOCIALHUB_TOKEN: tk.token}}}}, null, 2);
-  $('#stToken').innerHTML = `<p class="small mute" style="margin-top:0">Thêm vào cấu hình MCP của Claude Desktop (sửa đường dẫn cho đúng máy). Giữ mã này bí mật; ai có mã là Claude của người đó sửa được dữ liệu.</p>
+  const pub = tk.public_url || tk.url, local = /\/\/(127\.0\.0\.1|localhost)[:/]/.test(pub + '/');
+  const cmd = `claude mcp add --transport http socialhub ${pub}/mcp --header "X-SocialHub-Token: ${tk.token}"`;
+  const desk = JSON.stringify({mcpServers: {socialhub: {command: 'npx', args: ['-y', 'mcp-remote', pub + '/mcp', '--allow-http', '--header', 'X-SocialHub-Token:' + tk.token]}}}, null, 2);
+  $('#stToken').innerHTML = `<p class="small mute" style="margin-top:0">Mã kết nối cho Claude. Giữ bí mật; ai có mã là Claude của người đó đọc/sửa được dữ liệu hub (trừ mật khẩu kênh). Lộ mã thì bấm Đổi mã.</p>
     <div class="row"><input readonly value="${esc(tk.token)}" id="tkVal"><button class="b sm auto" onclick="navigator.clipboard.writeText($('#tkVal').value).then(()=>toast('Đã sao chép'))">Sao chép</button><button class="b sm auto danger" onclick="rotateToken()">Đổi mã</button></div>
-    <pre class="code">${esc(cfg)}</pre>`;
+    <h4 style="margin:14px 0 4px">Máy nhân viên (không cần cài gì thêm ngoài Claude)</h4>
+    ${local ? '<div class="imp-note small">Bạn đang mở hub bằng địa chỉ localhost. Mở hub bằng địa chỉ mạng LAN/Tailscale (vd http://192.168.1.10:8800) rồi vào lại đây để lấy lệnh đúng cho máy nhân viên.</div>' : ''}
+    <div class="small"><b>Claude Code</b>: chạy 1 lần trong Terminal:</div>
+    <div class="row"><input readonly value="${esc(cmd)}" id="tkCmd"><button class="b sm auto" onclick="navigator.clipboard.writeText($('#tkCmd').value).then(()=>toast('Đã sao chép'))">Sao chép</button></div>
+    <details style="margin-top:8px"><summary class="small" style="cursor:pointer"><b>Claude Desktop</b> (cần cài Node.js): Settings → Developer → Edit Config</summary><pre class="code">${esc(desk)}</pre></details>
+    <details style="margin-top:8px"><summary class="small" style="cursor:pointer">Trên chính máy chủ (Claude Desktop chạy cạnh hub)</summary><pre class="code">${esc(cfg)}</pre></details>`;
 }
 // ---------------- dự án & kênh (sửa từ web, không cần vào máy chủ) ----------------
 let PROJCFG = [];
 const EDIT_PL = ['facebook', 'instagram', 'tiktok', 'youtube'];
 // Import dự án từ file .md: đọc file -> hiện bảng kiểm tra -> người import sửa nếu sai -> Xác nhận mới lưu
+async function copyAiPrompt(){
+  try { const t = await (await fetch('/static/prompt_xuat_du_an.md')).text(); await navigator.clipboard.writeText(t); toast('Đã sao chép prompt: dán cho AI đang làm dự án'); }
+  catch(e){ window.open('/static/prompt_xuat_du_an.md', '_blank'); }
+}
 function pickProjectFile(){ const f = $('#pjFile'); f.value = ''; f.click(); }
 $('#pjFile').onchange = async e => {
   const file = e.target.files[0]; if (!file) return;
   const fd = new FormData(); fd.append('file', file);
+  if (/\.zip$/i.test(file.name)) toast('Đang tải gói lên…');
   try { openImport(await api('/api/projects/parse', {method: 'POST', body: fd})); } catch(err){ toast(err.message); }
 };
+let IMPORT_UPLOAD = null;
+const fmtSize = b => b >= 1048576 ? (b/1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b/1024)) + ' KB';
 function openImport(d){
-  const ex = d.existing;
+  const ex = d.existing; IMPORT_UPLOAD = d.zip ? d.zip.upload_id : null;
   openModal(ex ? `Cập nhật dự án "${ex.name}"` : 'Kiểm tra dự án trước khi thêm', '📄', `
     <p class="small mute" style="margin:8px 0 0">Đọc từ file <b>${esc(d.filename)}</b>. Kiểm tra từng mục, sai thì sửa trực tiếp, đúng thì bấm <b>Xác nhận</b>.</p>
+    ${d.zip ? `<div class="imp-note"><b>Gói tài nguyên:</b> ${num(d.zip.files)} file · ${fmtSize(d.zip.size)}${d.zip.md_name ? ` · thông tin dự án lấy từ <code>${esc(d.zip.md_name)}</code>` : ' · <b>không có file .md</b> (nên thêm file du_an.md mô tả dự án và cách sản xuất)'}
+      <div class="small" style="margin-top:4px">${d.zip.folders.map(f => `<code>${esc(f.name)}</code> ${f.files} file`).join(' · ')}</div>
+      ${d.zip.skipped_secrets.length ? `<div class="small" style="margin-top:4px">🔒 Bỏ qua file khóa bí mật (không lưu lên hub): ${d.zip.skipped_secrets.map(esc).join(', ')}</div>` : ''}
+      ${d.existing ? '<div class="small" style="margin-top:4px">Tài nguyên cũ của dự án sẽ được thay bằng gói này (bản cũ giữ lại 1 bản trên máy chủ).</div>' : ''}</div>` : ''}
     ${ex ? `<div class="imp-note">Đã có dự án tên này. Xác nhận sẽ <b>cập nhật</b> kênh và thông tin dự án (bản cũ được lưu lại).</div>` : ''}
     ${!d.name ? `<div class="imp-note">Không thấy tên dự án trong file (dòng đầu dạng <code># Tên dự án</code>). Hãy nhập tên bên dưới.</div>` : ''}
     <label style="margin-top:12px">Tên dự án</label><input id="imName" value="${esc(d.name)}" placeholder="vd: Cà phê Mộc">
@@ -1258,11 +1362,12 @@ function openImport(d){
 }
 async function confirmImport(){
   const body = {name: $('#imName').value.trim(), knowledge: $('#imKn').value,
-    channels: EDIT_PL.filter(k => $('#imc_' + k).checked).map(k => ({platform: k, handle: $('#imh_' + k).value.trim()}))};
+    channels: EDIT_PL.filter(k => $('#imc_' + k).checked).map(k => ({platform: k, handle: $('#imh_' + k).value.trim()})), upload_id: IMPORT_UPLOAD};
   if (!body.name) return toast('Nhập tên dự án');
+  if (IMPORT_UPLOAD) toast('Đang lưu tài nguyên…');
   try {
     const r = await api('/api/projects/import', J('POST', body));
-    closeModal(); toast(r.created ? `Đã thêm dự án ${r.name}` : `Đã cập nhật dự án ${r.name}`);
+    closeModal(); toast((r.created ? `Đã thêm dự án ${r.name}` : `Đã cập nhật dự án ${r.name}`) + (r.files ? ` · ${r.files.files} file tài nguyên` : ''));
     BRAND = r.id; ls.set('sh_brand', r.id);
     await loadMeta(); if (TAB === 'settings') loadSettings(); else if (!GLOBAL_TABS.includes(TAB)) refresh();
   } catch(e){ toast(e.message); }

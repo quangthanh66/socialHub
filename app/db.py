@@ -154,6 +154,24 @@ CREATE TABLE IF NOT EXISTS logs (
     level TEXT NOT NULL,
     message TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_key TEXT NOT NULL,     -- brand:platform
+    brand_id TEXT NOT NULL,
+    platform TEXT,
+    ext_id TEXT NOT NULL,          -- mã bài trên nền tảng (hoặc link) để cập nhật lại không bị trùng
+    url TEXT,
+    published_at TEXT,             -- giờ Việt Nam, dạng YYYY-MM-DDTHH:MM
+    title TEXT,
+    format TEXT,                   -- video_ngan|video|carousel|anh|chu|link|live|story|khac
+    format_manual INTEGER NOT NULL DEFAULT 0,   -- 1 = người sửa tay, tool không tự đổi nữa
+    views REAL, reach REAL, likes REAL, comments REAL, shares REAL, saves REAL,
+    content_id INTEGER,            -- bài trong lịch của hub (nếu khớp link)
+    source TEXT,                   -- api|csv|demo
+    fetched_at TEXT,
+    UNIQUE(account_key, ext_id)
+);
+CREATE INDEX IF NOT EXISTS idx_posts_pub ON posts(brand_id, published_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_contents_planned ON contents(planned_at);
 """
@@ -178,7 +196,7 @@ NEW_COLUMNS = {
     "contents": ["brand_id TEXT", "request_id INTEGER", "link TEXT", "approved_by TEXT", "approved_at TEXT",
                  "checklist TEXT", "deleted_at TEXT", "deleted_by TEXT",
                  "views REAL", "reach REAL", "likes REAL", "comments REAL", "shares REAL", "saves REAL",
-                 "stats_at TEXT", "stats_source TEXT"],
+                 "stats_at TEXT", "stats_source TEXT", "format TEXT"],
     "tasks": ["request_id INTEGER", "content_id INTEGER", "result TEXT", "link TEXT",
               "deleted_at TEXT", "deleted_by TEXT"],
     "campaigns": ["request_id INTEGER", "kpis TEXT", "deleted_at TEXT", "deleted_by TEXT"],
