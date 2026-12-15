@@ -1358,6 +1358,8 @@ function openImport(d){
       <div class="small" style="margin-top:4px">${d.zip.folders.map(f => `<code>${esc(f.name)}</code> ${f.files} file`).join(' · ')}</div>
       ${d.zip.skipped_secrets.length ? `<div class="small" style="margin-top:4px">🔒 Bỏ qua file khóa bí mật (không lưu lên hub): ${d.zip.skipped_secrets.map(esc).join(', ')}</div>` : ''}
       ${d.existing ? '<div class="small" style="margin-top:4px">Tài nguyên cũ của dự án sẽ được thay bằng gói này (bản cũ giữ lại 1 bản trên máy chủ).</div>' : ''}</div>` : ''}
+    ${d.issues && d.issues.errors.length ? `<div class="imp-note" style="border-color:var(--bad)"><b>Cần sửa trước khi xác nhận</b> (sửa trực tiếp bên dưới, hoặc nhờ Claude sửa file du_an.md rồi import lại):<ul style="margin:4px 0 0;padding-left:18px">${d.issues.errors.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${d.issues && d.issues.warnings.length ? `<div class="imp-note small"><b>Lưu ý:</b><ul style="margin:4px 0 0;padding-left:18px">${d.issues.warnings.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     ${ex ? `<div class="imp-note">Đã có dự án tên này. Xác nhận sẽ <b>cập nhật</b> kênh và thông tin dự án (bản cũ được lưu lại).</div>` : ''}
     ${!d.name ? `<div class="imp-note">Không thấy tên dự án trong file (dòng đầu dạng <code># Tên dự án</code>). Hãy nhập tên bên dưới.</div>` : ''}
     <label style="margin-top:12px">Tên dự án</label><input id="imName" value="${esc(d.name)}" placeholder="vd: Cà phê Mộc">

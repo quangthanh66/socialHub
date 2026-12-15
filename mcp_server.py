@@ -304,6 +304,14 @@ def get_format_performance(brand_id: str, days: int = 30) -> dict:
 
 
 @mcp.tool()
+def check_project_md(text: str) -> dict:
+    """Kiểm tra nội dung file du_an.md TRƯỚC KHI nén zip để import vào SocialHub (không lưu gì).
+    Trả về tên dự án và các kênh mà hub đọc được, errors (bắt buộc sửa), warnings (nên sửa).
+    Sửa đến khi ok = true và tên + kênh đúng như thực tế rồi mới nén zip."""
+    return _req("POST", "/api/projects/check", json={"text": text})
+
+
+@mcp.tool()
 def list_project_files(brand_id: str) -> dict:
     """Tài nguyên của dự án (import từ file zip: code tạo video, ảnh, font, template, kịch bản...).
     Đọc file .md hướng dẫn trong đó (read_project_file) để biết cách sản xuất của dự án.

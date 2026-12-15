@@ -87,6 +87,11 @@ def _pick_md(z, items):
         except UnicodeDecodeError:
             return None
     mds.sort(key=lambda x: (x[1].count("/"), x[1].lower()))
+    for i, n in mds:                         # 1) file đúng mẫu của hub ở thư mục gốc
+        if n.lower() in ("du_an.md", "socialhub.md"):
+            t = read(i)
+            if t:
+                return n, t
     for i, n in mds:
         if n.count("/") <= 1:
             t = read(i)

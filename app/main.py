@@ -499,37 +499,69 @@ _PL_URL = [("facebook", r"(?:https?://)?(?:www\.|m\.|web\.)?(?:facebook|fb)\.com
            ("youtube", r"(?:https?://)?(?:www\.|m\.)?(?:youtube\.com/[^\s)\]>,]+|youtu\.be/[^\s)\]>,]+)")]
 
 
+# dòng nói về kênh NGƯỜI KHÁC (tham khảo, đối thủ...) => không lấy link/tên kênh ở dòng đó
+_REF_LINE = re.compile(r"(học\s|tham khảo|đối thủ|sao chép|lấy cảm hứng|giống kênh|như kênh|ví dụ|\bvd\b|inspired|"
+                       r"reference|competitor|benchmark)", re.I)
+# "Handle mọi nền tảng: `abc`" / "Username chung cho cả 3 nền tảng: abc"
+_SHARED_HANDLE = re.compile(r"(?:handle|username|tên người dùng)[^:\n]{0,50}?(?:mọi|tất cả|cả\s*\d|chung|all)[^:\n]*[:：]"
+                            r"\s*`?@?([A-Za-z0-9_.\-]{2,40})`?", re.I)
+_PL_NAME = re.compile(r"\b(facebook|fanpage|instagram|tik ?tok|youtube)\b", re.I)
+
+
+def _title_name(title):
+    """'Hướng dẫn cho AI: kênh "Sếp Nhật Nói Gì?"' -> 'Sếp Nhật Nói Gì?'"""
+    s = re.sub(r"[*_`\[\]]", "", title).strip()
+    q = re.search(r"[\"“«「『]([^\"”»」』]{2,60})[\"”»」』]", s)
+    if q:
+        return q.group(1).strip()
+    prev = None
+    while prev != s:
+        prev = s
+        s = re.sub(r"^(hướng dẫn(\s+cho\s+(ai|claude))?|thông tin|giới thiệu|dự án|project|kênh)\s*[:：\-–]?\s*", "", s,
+                   flags=re.I).strip()
+    return s or title.strip()
+
+
 def parse_project_md(text, filename=""):
     name = ""
     for line in text.splitlines():
         m = re.match(r"^\s*#\s+(.+?)\s*#*\s*$", line)
         if m:
-            name = re.sub(r"[*_`\[\]]", "", m.group(1)).strip()
+            name = _title_name(m.group(1))
             break
     if not name:
         name = re.sub(r"[_\-]+", " ", (filename or "").rsplit(".", 1)[0]).strip()
+    lines = [ln for ln in text.splitlines() if not _REF_LINE.search(ln)]
     chans = {}
     # dòng có nhãn: "- Facebook: https://..." / "TikTok: @abc"
-    for line in text.splitlines():
+    for line in lines:
         m = re.match(r"^\s*(?:[-*+]\s*)?\**\s*(facebook|fb|fanpage|instagram|insta|ig|tik ?tok|youtube|yt)\s*\**\s*[:：]\s*(.*)$",
                      line, re.I)
         if not m:
             continue
-        p = _PL_ALIASES[m.group(1).lower()]
-        val = m.group(2).strip()
+        p = _PL_ALIASES[re.sub(r"\s+", " ", m.group(1).lower())]
+        val = m.group(2).strip().strip("`")
         url = next((u.group(0) for k, rx in _PL_URL if k == p for u in [re.search(rx, val, re.I)] if u), None)
-        at = re.match(r"^@[\w.\-]+$", val.split()[0]) if val else None
+        at = re.match(r"^@[\w.\-]+$", val.split()[0].strip("`")) if val else None
         # tên trang ngắn ("Trà sữa Mây Official") cũng nhận; câu mô tả dài ("đăng menu, 3 bài/tuần") thì bỏ
         plain = val if (val and len(val) <= 40 and "," not in val and not val.endswith(".")
                         and not re.search(r"\d+\s*(bài|video|post|lần)", val, re.I)) else ""
         h = url or (at.group(0) if at else plain)
         if p not in chans or (h and not chans[p]):
             chans[p] = h
-    # link kênh nằm bất kỳ đâu trong file
+    # link kênh nằm bất kỳ đâu trong file (trừ dòng nói về kênh khác)
+    body = "\n".join(lines)
     for p, rx in _PL_URL:
-        u = re.search(rx, text, re.I)
+        u = re.search(rx, body, re.I)
         if u and not chans.get(p):
             chans[p] = u.group(0)
+    # một handle dùng chung cho mọi nền tảng
+    sh = _SHARED_HANDLE.search(body)
+    if sh:
+        named = {_PL_ALIASES[re.sub(r"\s+", " ", x.lower())] for x in _PL_NAME.findall(body)}
+        for p in (named or EDITABLE_PLATFORMS):
+            if not chans.get(p):
+                chans[p] = "@" + sh.group(1)
     return name[:80], {p: h[:200] for p, h in chans.items()}
 
 
@@ -557,7 +589,7 @@ async def parse_project_file(request: Request, file: UploadFile = File(...)):
             raise HTTPException(400, str(e))
         text = z.pop("md_text") or ""
         base = re.sub(r"\.zip$", "", file.filename, flags=re.I)
-        out = _project_preview(text, z["md_name"] or base)
+        out = _project_preview(text, z["md_name"] or base, z["md_name"] or "")
         if not out["name"]:
             out["name"] = base.replace("_", " ").replace("-", " ").strip()
             out["existing"] = _existing_brief(out["name"])
@@ -580,7 +612,70 @@ def _existing_brief(name):
     return {"id": b["id"], "name": b.get("name")} if b else None
 
 
-def _project_preview(text, filename):
+# mục bắt buộc / nên có trong du_an.md (theo static/du_an_mau.md)
+_MD_REQUIRED = [("Kênh", r"k[êe]nh"), ("Giới thiệu", r"gi[ớo]i thi[ệe]u"), ("Cách sản xuất nội dung", r"c[áa]ch s[ảa]n xu[ấa]t")]
+_MD_RECOMMENDED = [("Giọng văn", r"gi[ọo]ng v[ăa]n"), ("Quy tắc nội dung", r"quy t[ắa]c"),
+                   ("Tài nguyên trong gói", r"t[àa]i nguy[êe]n"), ("Điều cần tránh", r"c[ầa]n tr[áa]nh")]
+
+
+def project_md_issues(text, name, chans, md_name=None):
+    """Danh sách lỗi (errors: phải sửa) và lưu ý (warnings) của file du_an.md, để người/Claude sửa trước khi import."""
+    errors, warnings = [], []
+    if not (text or "").strip():
+        return {"errors": ["Không có file du_an.md (thông tin dự án). Đặt file du_an.md ở thư mục gốc của gói."], "warnings": []}
+    heads = [h.strip().lower() for h in re.findall(r"(?m)^\s*#{2,3}\s+(.+?)\s*$", text)]
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    if not re.match(r"^\s*#\s+\S", first):
+        errors.append("Dòng đầu tiên phải là tên dự án dạng: # Tên dự án")
+    if not name:
+        errors.append("Chưa có tên dự án (dòng đầu dạng # Tên dự án, không để chữ 'Tên dự án' của mẫu).")
+    elif re.search(r"hướng dẫn|cho ai|claude|readme", name, re.I):
+        warnings.append(f"Tên dự án đọc được là \"{name}\": có vẻ là tiêu đề tài liệu, không phải tên kênh/dự án.")
+    for label, rx in _MD_REQUIRED:
+        if not any(re.search(rx, h, re.I) for h in heads):
+            errors.append(f"Thiếu mục ## {label}")
+    for label, rx in _MD_RECOMMENDED:
+        if not any(re.search(rx, h, re.I) for h in heads):
+            warnings.append(f"Nên có mục ## {label}")
+    if not chans:
+        errors.append("Không đọc được kênh nào. Trong mục ## Kênh, mỗi kênh 1 dòng đúng dạng: - TikTok: @ten  /  "
+                      "- Facebook: https://facebook.com/ten-trang")
+    else:
+        for p, h in chans.items():
+            if not h:
+                warnings.append(f"{PL_NAMES.get(p, p)}: có tên kênh nhưng thiếu link/@handle.")
+            elif re.search(r"ten[_-](tai[_-]khoan|trang|kenh)", h):
+                errors.append(f"{PL_NAMES.get(p, p)}: còn để giá trị mẫu ({h}). Điền link/@handle thật, kênh không có thì xóa dòng.")
+    n_todo = len(re.findall(r"\[cần bổ sung[^\]]*\]", text, re.I))
+    if n_todo:
+        warnings.append(f"Còn {n_todo} chỗ [cần bổ sung]: điền sau trong tab Thông tin dự án.")
+    if re.search(r"(?i)(api[_ -]?key|token|password|mật khẩu)\s*[:=]\s*[A-Za-z0-9_\-]{16,}", text):
+        errors.append("Có vẻ file chứa khóa API/mật khẩu thật. Xóa giá trị, chỉ ghi tên biến.")
+    if md_name and md_name.lower() != "du_an.md":
+        warnings.append(f"Thông tin dự án đang lấy từ {md_name}. Nên đặt file đúng mẫu tên du_an.md ở thư mục gốc.")
+    return {"errors": errors, "warnings": warnings}
+
+
+PL_NAMES = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
+
+
+class MdCheckIn(BaseModel):
+    text: str
+
+
+@app.post("/api/projects/check")
+def check_project_md(request: Request, body: MdCheckIn):
+    """Đọc thử nội dung du_an.md (KHÔNG lưu gì): tên, kênh hub đọc được, lỗi cần sửa. Cho Claude tự kiểm tra trước khi nén zip."""
+    if len(body.text) > 300_000:
+        raise HTTPException(400, "Nội dung quá dài (tối đa 300 KB)")
+    name, chans = parse_project_md(body.text.replace("\r\n", "\n"), "du_an.md")
+    if name.lower() in ("tên dự án", "ten du an"):
+        name = ""
+    iss = project_md_issues(body.text, name, chans)
+    return {"ok": not iss["errors"], "name": name, "channels": chans, **iss}
+
+
+def _project_preview(text, filename, md_name=None):
     name, chans = parse_project_md(text, filename) if text else ("", {})
     if name.lower() in ("tên dự án", "ten du an"):
         name = ""
@@ -592,7 +687,8 @@ def _project_preview(text, filename):
                 chans[p] = (c or {}).get("handle", "")
             elif p in chans and not chans[p]:
                 chans[p] = (c or {}).get("handle", "")
-    return {"name": name, "knowledge": text, "filename": filename,
+    iss = project_md_issues(text, name, found, md_name)
+    return {"name": name, "knowledge": text, "filename": filename, "issues": iss,
             "channels": [{"platform": p, "handle": chans.get(p, ""), "on": p in chans, "from_file": p in found}
                          for p in EDITABLE_PLATFORMS],
             "existing": {"id": b["id"], "name": b.get("name")} if b else None}
