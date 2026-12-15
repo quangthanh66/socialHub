@@ -96,6 +96,14 @@ Không dùng API. Mỗi tuần vào TikTok Studio → Phân tích → tải dữ
 - **Số liệu kênh theo ngày** (.csv, mỗi dòng 1 ngày).
 Hoặc nhờ Claude đọc qua trình duyệt (mục 6).
 
+### Claude tự đọc số liệu bằng trình duyệt (kênh không có API)
+Nút **🔄 Cập nhật số liệu** trên đầu trang: chọn trình duyệt của máy chủ đang đăng nhập các kênh (Chrome hoặc Edge; Safari không hỗ trợ) → Claude Code điều khiển chính trình duyệt đó, đọc follower + số liệu từng bài 14 ngày gần đây (xem, thích, bình luận, chia sẻ) rồi ghi vào hub.
+- Cần trên máy chủ: Claude Code (`claude`), Node.js (`npx`), Chrome hoặc Edge đã đăng nhập Facebook/Instagram/TikTok.
+- Cài 1 lần: tiện ích **Playwright Extension** (Chrome Web Store) vào đúng hồ sơ trình duyệt, sao chép mã token của tiện ích dán vào popup. Có token thì chạy tự động không cần bấm "Cho phép".
+- Tự chạy mỗi giờ trong khung giờ cài đặt (mặc định 7h–17h, chỉnh ở tab **Số liệu**); bấm nút để chạy 1 lần bất kỳ lúc nào.
+- Claude chỉ làm trong nhóm tab riêng (xong tự đóng), chỉ đọc, không bấm thích/bình luận/đăng; chỉ có công cụ trình duyệt + công cụ ghi số liệu, khóa vào đúng dự án. Gặp trang đăng nhập/xác minh thì bỏ qua kênh đó và báo lại.
+- Mỗi lượt dùng hạn mức Claude của tài khoản đăng nhập trên máy chủ. Kênh đã nối API thì Claude bỏ qua.
+
 ### Hiệu quả theo định dạng (format)
 Tab **Số liệu** có bảng so sánh định dạng (video ngắn, carousel, ảnh, livestream…): số bài, lượt xem TB, tương tác TB, tỉ lệ tương tác, % so với kỳ trước, theo cả dự án và từng kênh.
 - Facebook/Instagram/YouTube: tool tự lấy số liệu từng bài 60 ngày gần đây, mỗi 3 giờ (`POSTS_INTERVAL_MINUTES`), chỉ đọc, dùng đúng quyền ở trên. Định dạng tự nhận (Reels/Shorts = video ngắn…).

@@ -274,6 +274,19 @@ def record_post_stats(content_id: int, metrics: dict, source: str = "browser") -
 
 
 @mcp.tool()
+def save_channel_posts(account_key: str, posts: list[dict], followers: int = -1, source: str = "browser") -> dict:
+    """Ghi số liệu NHIỀU BÀI của 1 kênh đọc được từ trình duyệt (cùng link = cập nhật số mới).
+    posts: [{"url": link riêng của bài (bắt buộc), "published_at": "YYYY-MM-DD" hoặc "YYYY-MM-DDTHH:MM",
+    "title": dòng đầu caption, "format": video_ngan|video|carousel|anh|chu|link|live|story,
+    "views", "likes", "comments", "shares", "saves"}]. Số không chắc thì bỏ trống. followers: tổng follower hiện tại
+    (-1 = không đọc được)."""
+    body = {"account_key": account_key, "posts": posts, "source": source}
+    if followers is not None and followers >= 0:
+        body["followers"] = followers
+    return _req("POST", "/api/posts/record", json=body)
+
+
+@mcp.tool()
 def get_stats(days: int = 30, metric: str = "", account_key: str = "", brand_id: str = "") -> list:
     """Số liệu kênh theo ngày (để phân tích xu hướng)."""
     return _req("GET", "/api/stats", params=_clean({"days": days, "metric": metric, "account_key": account_key,

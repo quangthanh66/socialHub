@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from . import auth, backup, claude_runner, jobs, updater, vault
 from . import posts as posts_mod
 from . import projfiles
+from . import browser_collect
 from .auth import actor, check_brand, is_claude, require_manager, user
 from .config import (BASE_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, PORT, STALE_STATS_DAYS, get_brand, load_brands,
                      read_accounts_raw, slug, write_accounts_raw)
@@ -172,6 +173,8 @@ async def lifespan(app):
     jobs.scheduler.add_job(purge_old_trash, "cron", hour=20, minute=30, id="trash")
     jobs.JOBS["backup"] = lambda: backup.run_backup("tay")
     claude_runner.start()
+    browser_collect.reset_stale()
+    jobs.scheduler.add_job(browser_collect.tick, "cron", minute=0, id="browser_collect")
     async with _mcp_srv.mcp.session_manager.run():
         yield
     jobs.stop()
@@ -1590,6 +1593,133 @@ async def import_posts(request: Request, account_key: str = Form(...), file: Upl
         raise HTTPException(400, f"Không đọc được file: {e}")
     log("INFO", f"{actor(request)} import số liệu từng bài {account_key}: {r['saved']} bài")
     return {"ok": True, **r}
+
+
+class ChannelPostIn(BaseModel):
+    url: str
+    published_at: Optional[str] = None
+    title: Optional[str] = None
+    format: Optional[str] = None
+    views: Optional[float] = None
+    reach: Optional[float] = None
+    likes: Optional[float] = None
+    comments: Optional[float] = None
+    shares: Optional[float] = None
+    saves: Optional[float] = None
+
+
+class ChannelPostsIn(BaseModel):
+    account_key: str
+    posts: list[ChannelPostIn] = []
+    followers: Optional[float] = None
+    source: str = "browser"
+
+
+@app.post("/api/posts/record")
+def record_channel_posts(request: Request, body: ChannelPostsIn):
+    """Ghi số liệu nhiều bài của 1 kênh (Claude đọc qua trình duyệt). Cùng link = cập nhật số mới."""
+    adapters = all_adapters()
+    if body.account_key not in adapters:
+        raise HTTPException(400, f"Tài khoản không tồn tại: {body.account_key}")
+    a = adapters[body.account_key]
+    check_brand(request, a.brand["id"])
+    src = _check_enum(body.source, ["manual", "browser", "csv"], "source")
+    if len(body.posts) > 60:
+        raise HTTPException(400, "Tối đa 60 bài mỗi lần")
+    saved = 0
+    for p in body.posts:
+        url = (p.url or "").strip()
+        if not re.match(r"https?://", url):
+            continue
+        d = p.model_dump()
+        d["url"] = url
+        d["ext_id"] = posts_mod._norm_url(url) or url
+        d["published_at"] = posts_mod._date(p.published_at) if p.published_at else None
+        d["format"] = posts_mod.check_format(p.format) if p.format else None
+        for m in posts_mod.METRICS:
+            if d.get(m) is not None and d[m] < 0:
+                d[m] = None
+        if posts_mod.upsert(body.account_key, a.brand["id"], a.platform, d, src):
+            saved += 1
+    if body.followers is not None and body.followers >= 0:
+        save_stat(body.account_key, _today(), "followers", body.followers, src)
+    log("INFO", f"{actor(request)} ghi số liệu {saved} bài kênh {body.account_key} (nguồn: {src})")
+    return {"ok": True, "saved": saved, "followers": body.followers}
+
+
+# ---- Claude đọc số liệu bằng trình duyệt ----
+
+def _bc_view(bid):
+    st = browser_collect.status(bid)
+    return {"brand_id": bid, "channels": browser_collect.channels(bid), "busy": browser_collect.is_busy(bid), **st}
+
+
+@app.get("/api/browser-collect")
+def browser_collect_info(request: Request, brand_id: str = ""):
+    brands = [b["id"] for b in load_brands() if not brand_id or b["id"] == brand_id]
+    allowed = auth.allowed_brands(request)
+    brands = [b for b in brands if allowed is None or b in allowed]
+    return {"settings": browser_collect.settings(), "missing": browser_collect.ready(),
+            "brands": [_bc_view(b) for b in brands]}
+
+
+class BrowserCollectSettingsIn(BaseModel):
+    enabled: Optional[bool] = None
+    start: Optional[int] = None
+    end: Optional[int] = None
+    browser: Optional[str] = None
+    profile: Optional[str] = None
+    token: Optional[str] = None
+
+
+@app.put("/api/browser-collect")
+def browser_collect_settings(request: Request, body: BrowserCollectSettingsIn):
+    if is_claude(request):
+        raise HTTPException(403)
+    # Chọn trình duyệt/hồ sơ/token: ai bấm "Cập nhật số liệu" cũng làm được. Lịch tự động: chỉ quản lý.
+    if body.enabled is not None or body.start is not None or body.end is not None:
+        require_manager(request)
+    if body.token is not None and len(body.token) > 500:
+        raise HTTPException(400, "Mã token không hợp lệ")
+    try:
+        s = browser_collect.save_settings(body.enabled, body.start, body.end, body.browser, body.profile, body.token)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    log("INFO", f"{actor(request)} đổi cài đặt Claude đọc số liệu: {'bật' if s['enabled'] else 'tắt'} {s['start']}h-{s['end']}h, "
+                f"trình duyệt {s['browser'] or '(chưa chọn)'} / {s['profile']}")
+    return s
+
+
+class BrowserCollectRunIn(BaseModel):
+    brand_id: str = ""
+
+
+@app.post("/api/browser-collect/run")
+def browser_collect_run(request: Request, body: BrowserCollectRunIn):
+    if is_claude(request):
+        raise HTTPException(403, "Claude không tự chạy lượt cập nhật")
+    miss = browser_collect.ready()
+    if miss:
+        raise HTTPException(400, "Chưa chạy được: " + "; ".join(miss))
+    if body.brand_id:
+        check_brand(request, body.brand_id)
+        bids = [body.brand_id]
+    else:
+        allowed = auth.allowed_brands(request)
+        bids = [b["id"] for b in load_brands() if allowed is None or b["id"] in allowed]
+    added = browser_collect.enqueue(bids, actor(request))
+    if not added:
+        if any(browser_collect.is_busy(b) for b in bids):
+            raise HTTPException(409, "Claude đang cập nhật số liệu, đợi lượt này xong")
+        raise HTTPException(400, "Không có kênh nào cần đọc bằng trình duyệt")
+    return {"ok": True, "brands": added}
+
+
+@app.get("/api/browser-collect/browsers")
+def browser_collect_browsers(request: Request):
+    """Trình duyệt trên máy chủ + hồ sơ + đã cài tiện ích Playwright chưa (để chọn trong popup)."""
+    return {"browsers": browser_collect.browsers(), "extension_url": browser_collect.EXT_URL,
+            "settings": browser_collect.settings(), "missing": browser_collect.ready()}
 
 
 class BrandOnlyIn(BaseModel):

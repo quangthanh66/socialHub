@@ -260,6 +260,7 @@
 <header>
   <h1><i></i><span>SocialHub<small>Quản lý marketing</small></span></h1>
   <div id="projects"></div><input type="file" id="pjFile" accept=".md,.markdown,.txt,.zip" hidden>
+  <button class="b p sm" id="bcHdrBtn" style="width:auto;white-space:nowrap" title="Claude mở trình duyệt của máy để đọc số liệu các kênh" onclick="openBC()">🔄 Cập nhật số liệu</button>
   <button class="icobtn" id="themeBtn" title="Đổi tông màu giao diện" onclick="openTheme()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
   <div id="userBox"></div>
 </header>
@@ -405,6 +406,11 @@
       <select id="rMetric" class="auto"></select>
       <button class="b auto mgr" onclick="runJob('stats').then(() => runJob('posts'))">Cập nhật số liệu từ API</button>
       <span></span>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="row" style="align-items:center;margin-bottom:6px"><h3 class="auto" style="margin:0">Claude tự đọc số liệu (trình duyệt)</h3><span></span>
+        <button class="b p auto" id="bcRunBtn" onclick="openBC()">🔄 Cập nhật ngay</button></div>
+      <div id="bcBox" class="small"></div>
     </div>
     <div id="anomalies"></div>
     <div class="card"><h3>Diễn biến theo kênh</h3><div class="chart-box"><canvas id="chartMetric"></canvas></div></div>
@@ -1121,9 +1127,84 @@ async function loadStats(){
       <td class="small">${Object.values(m).filter(x => x.type==='daily').map(x => `${MN[x.metric]||x.metric}: <b>${num(x.total)}</b> ${pct(x.change_pct)}`).join('<br>')}</td>
       <td>${pub[k]||0}</td></tr>`; }).join('') + '</table>';
   PERF_MISSING = perf.missing_stats;
-  loadFormats(); loadPosts();
+  loadFormats(); loadPosts(); loadBC();
 }
 let PERF_MISSING = [];
+// ---- Claude đọc số liệu bằng trình duyệt ----
+const BC_STATE = {running:'⏳ Đang cập nhật…', queued:'⏳ Đang chờ lượt'};
+async function loadBC(){
+  let d; try { d = await api('/api/browser-collect?' + bq(new URLSearchParams())); } catch(e){ $('#bcBox').innerHTML = `<span class="mute">${esc(e.message)}</span>`; return; }
+  const s = d.settings, hrs = cur => Array.from({length:24}, (_, h) => `<option value="${h}" ${h===cur?'selected':''}>${h}h</option>`).join('');
+  const sched = isMgr()
+    ? `<label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="bcOn" ${s.enabled?'checked':''} onchange="bcSave()"> Tự cập nhật mỗi giờ, từ</label>
+       <select id="bcStart" class="auto" onchange="bcSave()">${hrs(s.start)}</select> đến <select id="bcEnd" class="auto" onchange="bcSave()">${hrs(s.end)}</select>`
+    : (s.enabled ? `Tự cập nhật mỗi giờ, từ ${s.start}h đến ${s.end}h.` : 'Tự cập nhật đang tắt.');
+  const miss = d.missing.length ? `<div class="imp-note" style="border-color:var(--bad);margin:8px 0"><b>Chưa chạy được:</b><ul style="margin:4px 0 0 18px">${d.missing.map(m => `<li>${esc(m)}</li>`).join('')}</ul></div>` : '';
+  const bn = {chrome:'Google Chrome', msedge:'Microsoft Edge'}[s.browser];
+  const login = `Trình duyệt: <b>${bn ? esc(bn) + ' · hồ sơ ' + esc(s.profile) : 'chưa chọn'}</b> <button class="b sm" onclick="openBC()">Đổi</button>`;
+  const rows = d.brands.map(b => {
+    const st = b.busy ? (BC_STATE[b.state] || BC_STATE.running)
+      : b.finished ? `${b.ok ? '✅' : '⚠️'} Lần cuối ${fmtTs(b.finished)}${b.by ? ' · ' + esc(b.by) : ''}` : '<span class="mute">Chưa chạy lần nào</span>';
+    const ch = b.channels.length ? b.channels.map(c => esc(c.platform)).join(', ') : '<span class="mute">không có kênh cần đọc</span>';
+    return `<div style="padding:8px 0;border-top:1px solid var(--line)"><b>${esc(bname(b.brand_id))}</b> <span class="mute">(${ch})</span> · ${st}
+      ${b.message && !b.busy ? `<div class="mute" style="white-space:pre-wrap;margin-top:4px">${esc(b.message)}</div>` : ''}</div>`; }).join('');
+  $('#bcBox').innerHTML = `<div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">${sched}</div>${miss}
+    <div style="margin:8px 0">${login}</div>${rows}
+    <p class="mute" style="margin:8px 0 0">Claude dùng trình duyệt của máy chủ (nơi các kênh đã đăng nhập), mở vài tab riêng, chỉ ĐỌC số liệu kênh và từng bài (14 ngày gần đây) rồi ghi vào hub, xong tự đóng các tab đó. Kênh đã nối API thì hub tự lấy, Claude bỏ qua.</p>`;
+  const busy = d.brands.some(b => b.busy);
+  $('#bcRunBtn').disabled = busy;
+  clearTimeout(loadBC._t);
+  if (busy) loadBC._t = setTimeout(() => { if (!$('#tab-stats').classList.contains('hidden')) loadBC(); }, 10000);
+  if (loadBC._was && !busy) loadStats();
+  loadBC._was = busy;
+}
+async function bcSave(){ try { await api('/api/browser-collect', J('PUT', {enabled: $('#bcOn').checked, start: +$('#bcStart').value, end: +$('#bcEnd').value})); toast('Đã lưu'); loadBC(); } catch(e){ toast(e.message); } }
+// Popup chọn trình duyệt rồi chạy
+let BC_BR = null;
+async function openBC(){
+  let d; try { d = await api('/api/browser-collect/browsers'); } catch(e){ return toast(e.message); }
+  BC_BR = d; const cur = d.settings.browser || (d.browsers.find(b => b.installed) || {}).id || 'chrome';
+  openModal('Cập nhật số liệu bằng Claude', '🔄', `
+    <p style="margin:8px 0 10px">Tài khoản mạng xã hội đang đăng nhập trên <b>trình duyệt nào</b> của máy chủ? Claude sẽ điều khiển trình duyệt đó để đọc số liệu.</p>
+    <div class="grid g3" id="bcPick" style="gap:8px">${d.browsers.map(b => { const off = b.unsupported || !b.installed;
+      return `<label class="card" style="padding:10px;cursor:${off?'not-allowed':'pointer'};opacity:${off?.5:1};margin:0">
+        <input type="radio" name="bcB" value="${b.id}" ${off?'disabled':''} ${b.id===cur&&!off?'checked':''} onchange="bcPickRender()"> <b>${esc(b.name)}</b>
+        <div class="small mute">${b.unsupported ? esc(b.unsupported) : !b.installed ? 'Chưa cài trên máy chủ' : b.profiles.length + ' hồ sơ'}</div></label>`; }).join('')}</div>
+    <div id="bcDetail" style="margin-top:12px"></div>
+    <div class="row" style="margin-top:14px"><span></span>
+      <button class="b auto" onclick="openBC()">Kiểm tra lại</button>
+      <button class="b p auto" onclick="bcStart()">Bắt đầu cập nhật${BRAND ? ' dự án này' : ' tất cả dự án'}</button></div>`);
+  bcPickRender();
+}
+function bcPickRender(){
+  const d = BC_BR, id = (document.querySelector('input[name=bcB]:checked') || {}).value;
+  const b = d.browsers.find(x => x.id === id);
+  if (!b) { $('#bcDetail').innerHTML = '<div class="imp-note">Máy chủ chưa có Chrome hoặc Edge.</div>'; return; }
+  const curP = $('#bcProf') ? $('#bcProf').value : (d.settings.browser === id ? d.settings.profile : (b.profiles.find(p => p.extension) || b.profiles[0] || {}).dir);
+  const p = b.profiles.find(x => x.dir === curP) || b.profiles[0] || {dir:'Default', name:'Default', extension:false};
+  $('#bcDetail').innerHTML = `
+    <label>Hồ sơ (profile) đang đăng nhập các kênh</label>
+    <select id="bcProf" onchange="bcPickRender()">${b.profiles.map(x => `<option value="${esc(x.dir)}" ${x.dir===p.dir?'selected':''}>${esc(x.name)}${x.extension?' ✓ đã cài tiện ích':''}</option>`).join('') || '<option value="Default">Default</option>'}</select>
+    ${p.extension ? `<p class="small" style="margin:8px 0 0">✅ Đã cài tiện ích Playwright Extension trong hồ sơ này.</p>` : `
+    <div class="imp-note" style="margin-top:10px"><b>Cài 1 lần trên máy chủ</b> (để Claude điều khiển được ${esc(b.name)}):
+      <ol style="margin:6px 0 0 18px;padding:0">
+        <li>Mở ${esc(b.name)} bằng hồ sơ <b>${esc(p.name)}</b> (hồ sơ đã đăng nhập Facebook, Instagram, TikTok).</li>
+        <li>Vào <a href="${d.extension_url}" target="_blank" rel="noopener">Chrome Web Store: Playwright Extension</a> → <b>Thêm vào ${b.id==='msedge'?'Edge (cho phép tiện ích từ cửa hàng khác)':'Chrome'}</b>.</li>
+        <li>Bấm biểu tượng tiện ích Playwright trên thanh công cụ → sao chép <b>mã token</b> → dán vào ô dưới.</li>
+        <li>Bấm <b>Kiểm tra lại</b>.</li></ol></div>`}
+    <label style="margin-top:10px">Mã token của tiện ích ${d.settings.has_token ? '<span class="small mute">(đã lưu, chỉ dán khi muốn đổi)</span>' : ''}</label>
+    <input id="bcTok" type="password" autocomplete="off" placeholder="${d.settings.has_token ? '••••••• đã lưu' : 'Dán mã token ở đây'}">
+    <p class="small mute" style="margin:6px 0 0">Có mã này Claude chạy tự động (kể cả theo lịch) mà không cần ai bấm "Cho phép". Claude chỉ mở tab riêng, chỉ đọc số liệu, xong tự đóng tab.</p>`;
+}
+async function bcStart(){
+  const id = (document.querySelector('input[name=bcB]:checked') || {}).value;
+  if (!id) return toast('Chọn trình duyệt');
+  try {
+    await api('/api/browser-collect', J('PUT', {browser: id, profile: $('#bcProf').value, token: $('#bcTok').value.trim() || null}));
+    const r = await api('/api/browser-collect/run', J('POST', {brand_id: BRAND || ''}));
+    closeModal(); toast(`Claude bắt đầu cập nhật ${r.brands.length} dự án, xem tiến độ ở tab Số liệu`); loadBC();
+  } catch(e){ toast(e.message); if (/Chưa chạy được/.test(e.message)) openBC(); }
+}
 const pctTxt = v => v == null ? '<span class="mute">—</span>' : `<span style="color:${v>=0?'var(--ok)':'var(--bad)'}">${v>=0?'▲ +':'▼ '}${(v*100).toFixed(0)}%</span>`;
 const rate = v => v == null ? '—' : (v*100).toFixed(1) + '%';
 async function loadFormats(){
