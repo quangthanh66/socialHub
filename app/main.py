@@ -7,6 +7,8 @@ import io
 import json
 import os
 import re
+import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -18,7 +20,8 @@ from pydantic import BaseModel
 
 from . import auth, backup, claude_runner, jobs, vault
 from .auth import actor, check_brand, is_claude, require_manager, user
-from .config import BASE_DIR, DB_PATH, HOST, PORT, STALE_STATS_DAYS, get_brand, load_brands
+from .config import (BASE_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, PORT, STALE_STATS_DAYS, get_brand, load_brands,
+                     read_accounts_raw, slug, write_accounts_raw)
 from .db import execute, kv_get, kv_set, log, now_iso, one, query, save_stat
 from .platforms import all_adapters
 
@@ -102,7 +105,8 @@ def _seed_demo():
     adapters = all_adapters()
     for brand in load_brands():
         plan = DEMO_PLAN.get(brand["id"])
-        if not plan:
+        # chỉ dự án demo (kênh có `demo: true`) mới nhận dữ liệu giả, dự án thật trùng id thì bỏ qua
+        if not plan or not any((a or {}).get("demo") for a in brand["accounts"].values()):
             continue
         bid = brand["id"]
         people = [p for p, _ in plan["people"]]
@@ -170,7 +174,7 @@ async def lifespan(app):
 
 app = FastAPI(title="SocialHub", lifespan=lifespan)
 
-PUBLIC = {"/", "/api/me", "/api/login", "/api/logout"}
+PUBLIC = {"/", "/api/me", "/api/login", "/api/logout", "/api/gate"}
 
 
 @app.middleware("http")
@@ -181,7 +185,7 @@ async def guard(request: Request, call_next):
         return await call_next(request)
     u = auth.resolve(request)
     if u is None and path not in PUBLIC:
-        return JSONResponse({"detail": "Cần đăng nhập"}, status_code=401)
+        return JSONResponse({"detail": "Cần đăng nhập" if auth.gate_ok(request) else "Cần mật khẩu"}, status_code=401)
     request.state.user = u
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-socialhub") != "1":
         return JSONResponse({"detail": "Thiếu header X-SocialHub"}, status_code=403)
@@ -214,7 +218,27 @@ class LoginIn(BaseModel):
 def me(request: Request):
     u = getattr(request.state, "user", None)
     return {"login_required": auth.login_required(), "user": u and {k: u[k] for k in ("name", "role", "brands", "kind")},
-            "version": VERSION}
+            "gate": not auth.gate_ok(request), "gate_enabled": auth.gate_enabled(), "version": VERSION}
+
+
+class GateIn(BaseModel):
+    password: str
+
+
+@app.post("/api/gate")
+def gate(request: Request, body: GateIn):
+    """Nhập mật khẩu chung. Sai 10 lần trong 15 phút thì khóa máy đó 15 phút."""
+    key = auth.client_key(request)
+    if auth.gate_blocked(key):
+        raise HTTPException(429, "Nhập sai quá nhiều lần, thử lại sau 15 phút")
+    if not auth.check_site_password(body.password):
+        auth.gate_fail(key)
+        time.sleep(1)
+        log("WARN", f"Nhập sai mật khẩu chung từ {key}")
+        raise HTTPException(401, "Sai mật khẩu")
+    r = JSONResponse({"ok": True})
+    r.set_cookie(auth.GATE_COOKIE, auth.gate_value(), max_age=auth.GATE_DAYS * 86400, httponly=True, samesite="lax")
+    return r
 
 
 @app.post("/api/login")
@@ -234,6 +258,7 @@ def logout(request: Request):
     auth.drop_session(request.cookies.get(auth.SESSION_COOKIE))
     r = JSONResponse({"ok": True})
     r.delete_cookie(auth.SESSION_COOKIE)
+    r.delete_cookie(auth.GATE_COOKIE)
     return r
 
 
@@ -363,6 +388,259 @@ def brands(request: Request):
                     "open_tasks": (cnt.get(b["id"]) or {}).get("open_tasks") or 0,
                     "overdue": (cnt.get(b["id"]) or {}).get("overdue") or 0})
     return {"brands": out}
+
+
+# ---------- Quản lý dự án & kênh từ web (ghi vào config/accounts.yaml) ----------
+_proj_lock = threading.Lock()
+_API_KEYS = ("page_token", "page_id", "ig_user_id", "client_secret_file", "token_file", "channel_id")
+
+
+class ChannelIn(BaseModel):
+    platform: str
+    handle: Optional[str] = ""
+
+
+class ProjectIn(BaseModel):
+    name: Optional[str] = None
+    channels: Optional[list[ChannelIn]] = None
+
+
+def _clean_channels(chs):
+    out = {}
+    for c in chs or []:
+        p = (c.platform or "").strip().lower()
+        if p not in EDITABLE_PLATFORMS:
+            raise HTTPException(400, f"Kênh không hỗ trợ: {p}")
+        out.setdefault(p, (c.handle or "").strip()[:200])
+    return out
+
+
+def _proj_out(b):
+    accs = b.get("accounts") or {}
+    return {"id": b["id"], "name": b.get("name") or b["id"],
+            "channels": [{"platform": p, "handle": (c or {}).get("handle", ""), "demo": bool((c or {}).get("demo")),
+                          "api": any((c or {}).get(k) for k in _API_KEYS)} for p, c in accs.items()]}
+
+
+@app.get("/api/projects")
+def list_projects(request: Request):
+    require_manager(request)
+    return [_proj_out(b) for b in read_accounts_raw()["brands"]]
+
+
+def _new_brand(name, chans, knowledge=None):
+    """Thêm dự án vào accounts.yaml + tạo file thông tin. Gọi khi đã giữ _proj_lock."""
+    data = read_accounts_raw()
+    if any((b.get("name") or "").strip().lower() == name.lower() for b in data["brands"]):
+        raise HTTPException(400, "Đã có dự án tên này")
+    ids = {b["id"] for b in data["brands"]}
+    bid, i = slug(name), 2
+    while bid in ids:
+        bid, i = f"{slug(name)}_{i}", i + 1
+    data["brands"].append({"id": bid, "name": name, "language": "vi",
+                           "accounts": {p: ({"handle": h} if h else {}) for p, h in chans.items()}})
+    write_accounts_raw(data)
+    kf = BASE_DIR / "knowledge" / f"{bid}.md"
+    kf.parent.mkdir(exist_ok=True)
+    if knowledge is not None:
+        if kf.exists() and kf.read_text(encoding="utf-8").strip() not in ("", knowledge.strip()):
+            execute("INSERT INTO knowledge_versions(brand_id, content, saved_by, saved_at) VALUES (?,?,?,?)",
+                    (bid, kf.read_text(encoding="utf-8"), "Tự động", now_iso()))
+        kf.write_text(knowledge, encoding="utf-8")
+    elif not kf.exists() or "dữ liệu giả" in kf.read_text(encoding="utf-8")[:200]:
+        kf.write_text(f"# {name}\n\n## Giới thiệu\n- (mô tả ngắn về dự án)\n\n## Giọng văn\n- \n\n## Không được\n- \n",
+                      encoding="utf-8")
+    return bid
+
+
+@app.post("/api/projects")
+def create_project(request: Request, body: ProjectIn):
+    require_manager(request)
+    name = (body.name or "").strip()[:80]
+    if not name:
+        raise HTTPException(400, "Nhập tên dự án")
+    chans = _clean_channels(body.channels)
+    with _proj_lock:
+        bid = _new_brand(name, chans)
+    log("INFO", f"{actor(request)} thêm dự án {name}")
+    return {"id": bid}
+
+
+# --- Import dự án từ 1 file .md: tên = dòng "# ...", kênh = dòng "- Facebook: link/@tên", nội dung = thông tin dự án ---
+_PL_ALIASES = {"facebook": "facebook", "fb": "facebook", "fanpage": "facebook", "instagram": "instagram", "ig": "instagram",
+               "insta": "instagram", "tiktok": "tiktok", "tik tok": "tiktok", "youtube": "youtube", "yt": "youtube"}
+_PL_URL = [("facebook", r"(?:https?://)?(?:www\.|m\.|web\.)?(?:facebook|fb)\.com/[^\s)\]>,]+"),
+           ("instagram", r"(?:https?://)?(?:www\.)?instagram\.com/[^\s)\]>,]+"),
+           ("tiktok", r"(?:https?://)?(?:www\.)?tiktok\.com/@[^\s)\]>,]+"),
+           ("youtube", r"(?:https?://)?(?:www\.|m\.)?(?:youtube\.com/[^\s)\]>,]+|youtu\.be/[^\s)\]>,]+)")]
+
+
+def parse_project_md(text, filename=""):
+    name = ""
+    for line in text.splitlines():
+        m = re.match(r"^\s*#\s+(.+?)\s*#*\s*$", line)
+        if m:
+            name = re.sub(r"[*_`\[\]]", "", m.group(1)).strip()
+            break
+    if not name:
+        name = re.sub(r"[_\-]+", " ", (filename or "").rsplit(".", 1)[0]).strip()
+    chans = {}
+    # dòng có nhãn: "- Facebook: https://..." / "TikTok: @abc"
+    for line in text.splitlines():
+        m = re.match(r"^\s*(?:[-*+]\s*)?\**\s*(facebook|fb|fanpage|instagram|insta|ig|tik ?tok|youtube|yt)\s*\**\s*[:：]\s*(.*)$",
+                     line, re.I)
+        if not m:
+            continue
+        p = _PL_ALIASES[m.group(1).lower()]
+        val = m.group(2).strip()
+        url = next((u.group(0) for k, rx in _PL_URL if k == p for u in [re.search(rx, val, re.I)] if u), None)
+        at = re.match(r"^@[\w.\-]+$", val.split()[0]) if val else None
+        # tên trang ngắn ("Trà sữa Mây Official") cũng nhận; câu mô tả dài ("đăng menu, 3 bài/tuần") thì bỏ
+        plain = val if (val and len(val) <= 40 and "," not in val and not val.endswith(".")
+                        and not re.search(r"\d+\s*(bài|video|post|lần)", val, re.I)) else ""
+        h = url or (at.group(0) if at else plain)
+        if p not in chans or (h and not chans[p]):
+            chans[p] = h
+    # link kênh nằm bất kỳ đâu trong file
+    for p, rx in _PL_URL:
+        u = re.search(rx, text, re.I)
+        if u and not chans.get(p):
+            chans[p] = u.group(0)
+    return name[:80], {p: h[:200] for p, h in chans.items()}
+
+
+class ImportConfirmIn(BaseModel):
+    name: str
+    channels: list[ChannelIn] = []
+    knowledge: str = ""
+
+
+def _find_by_name(data, name):
+    return next((x for x in data["brands"] if (x.get("name") or "").strip().lower() == name.strip().lower()), None)
+
+
+@app.post("/api/projects/parse")
+async def parse_project_file(request: Request, file: UploadFile = File(...)):
+    """Bước 1: đọc file .md, CHƯA lưu gì. Trả về tên, kênh, nội dung để người import kiểm tra/sửa."""
+    if is_claude(request):
+        raise HTTPException(403, "Claude không thêm dự án")
+    raw = await file.read(300_001)
+    if len(raw) > 300_000:
+        raise HTTPException(400, "File quá lớn (tối đa 300 KB)")
+    if not (file.filename or "").lower().endswith((".md", ".txt", ".markdown")):
+        raise HTTPException(400, "Chỉ nhận file .md")
+    try:
+        text = raw.decode("utf-8-sig").replace("\r\n", "\n")
+    except UnicodeDecodeError:
+        raise HTTPException(400, "File phải lưu dạng UTF-8")
+    name, chans = parse_project_md(text, file.filename)
+    if name.lower() in ("tên dự án", "ten du an"):
+        name = ""
+    b = _find_by_name(read_accounts_raw(), name) if name else None
+    found = dict(chans)
+    if b:   # dự án đã có: hiện cả kênh cũ để người import thấy đủ
+        for p, c in (b.get("accounts") or {}).items():
+            if p in EDITABLE_PLATFORMS and p not in chans:
+                chans[p] = (c or {}).get("handle", "")
+            elif p in chans and not chans[p]:
+                chans[p] = (c or {}).get("handle", "")
+    return {"name": name, "knowledge": text, "filename": file.filename,
+            "channels": [{"platform": p, "handle": chans.get(p, ""), "on": p in chans, "from_file": p in found}
+                         for p in EDITABLE_PLATFORMS],
+            "existing": {"id": b["id"], "name": b.get("name")} if b else None}
+
+
+@app.post("/api/projects/import")
+def import_project(request: Request, body: ImportConfirmIn):
+    """Bước 2: người import đã kiểm tra & sửa xong, bấm Xác nhận. Trùng tên => cập nhật dự án đó (lưu bản cũ)."""
+    if is_claude(request):
+        raise HTTPException(403, "Claude không thêm dự án")
+    name = body.name.strip()[:80]
+    if not name:
+        raise HTTPException(400, "Nhập tên dự án")
+    if len(body.knowledge) > 300_000:
+        raise HTTPException(400, "Nội dung quá dài")
+    text = body.knowledge.replace("\r\n", "\n")
+    chans = _clean_channels(body.channels)
+    who = actor(request)
+    with _proj_lock:
+        data = read_accounts_raw()
+        b = _find_by_name(data, name)
+        if not b:
+            bid = _new_brand(name, chans, text or None)
+            log("INFO", f"{who} thêm dự án {name} (import file)")
+            return {"id": bid, "name": name, "created": True}
+        bid = b["id"]
+        check_brand(request, bid)
+        old = b.get("accounts") or {}
+        new = {p: c for p, c in old.items() if p not in EDITABLE_PLATFORMS}   # giữ kênh demo/khác
+        for p, h in chans.items():
+            cfg = dict(old.get(p) or {})        # giữ token API đã có
+            if h:
+                cfg["handle"] = h
+            else:
+                cfg.pop("handle", None)
+            new[p] = cfg
+        b["accounts"] = new
+        write_accounts_raw(data)
+    if text.strip():
+        brand = get_brand(bid)
+        path = brand["knowledge_path"].resolve()
+        if (BASE_DIR / "knowledge").resolve() not in path.parents or path.suffix != ".md":
+            raise HTTPException(400, "Đường dẫn thông tin dự án không hợp lệ")
+        if brand["knowledge"] and brand["knowledge"] != text:
+            execute("INSERT INTO knowledge_versions(brand_id, content, saved_by, saved_at) VALUES (?,?,?,?)",
+                    (bid, brand["knowledge"], who, now_iso()))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    log("INFO", f"{who} cập nhật dự án {name} (import file)")
+    return {"id": bid, "name": name, "created": False}
+
+
+@app.patch("/api/projects/{bid}")
+def update_project(request: Request, bid: str, body: ProjectIn):
+    require_manager(request)
+    with _proj_lock:
+        data = read_accounts_raw()
+        b = next((x for x in data["brands"] if x["id"] == bid), None)
+        if not b:
+            raise HTTPException(404, "Không có dự án này")
+        if body.name is not None:
+            name = body.name.strip()[:80]
+            if not name:
+                raise HTTPException(400, "Nhập tên dự án")
+            if any(x is not b and (x.get("name") or "").strip().lower() == name.lower() for x in data["brands"]):
+                raise HTTPException(400, "Đã có dự án tên này")
+            b["name"] = name
+        if body.channels is not None:
+            old = b.get("accounts") or {}
+            new = {}
+            for p, h in _clean_channels(body.channels).items():
+                cfg = dict(old.get(p) or {})       # giữ token API, demo... đã có
+                if h:
+                    cfg["handle"] = h
+                else:
+                    cfg.pop("handle", None)
+                new[p] = cfg
+            b["accounts"] = new
+        write_accounts_raw(data)
+    log("INFO", f"{actor(request)} sửa dự án {b['name']}")
+    return _proj_out(b)
+
+
+@app.delete("/api/projects/{bid}")
+def hide_project(request: Request, bid: str):
+    """Ẩn dự án khỏi danh sách. Dữ liệu (việc, bài, số liệu) vẫn giữ; thêm lại dự án cùng tên là hiện lại."""
+    require_manager(request)
+    with _proj_lock:
+        data = read_accounts_raw()
+        b = next((x for x in data["brands"] if x["id"] == bid), None)
+        if not b:
+            raise HTTPException(404, "Không có dự án này")
+        data["brands"].remove(b)
+        write_accounts_raw(data)
+    log("INFO", f"{actor(request)} ẩn dự án {b.get('name') or bid}")
+    return {"ok": True}
 
 
 def _facts(brand_id, active_only=False):

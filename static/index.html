@@ -221,6 +221,10 @@
   .modal .mh { display:flex; align-items:center; gap:10px; padding:16px 18px; background:linear-gradient(135deg,#1c2045,#3a3f8f); color:#fff; }
   .modal .mh b { flex:1; font-size:15px; } .modal .mh button { background:rgba(255,255,255,.15); color:#fff; border-color:transparent; }
   .modal .mb { padding:6px 18px 18px; }
+  .modal.wide { width:min(820px,95vw); } .modal.wide .mb { max-height:78vh; overflow:auto; }
+  .imp-note { background:#fff7e6; border:1px solid #ffd98a; color:#8a5a00; padding:8px 12px; border-radius:10px; font-size:13px; margin-top:10px; }
+  .imp-tbl td { padding:6px 8px; vertical-align:middle; } .imp-tbl input[type=checkbox] { width:auto; margin:0; }
+  #projects .addp { border-style:dashed; color:var(--acc); background:transparent; }
   .shade.top { z-index:30; }
   .secret { display:flex; gap:6px; align-items:center; }
   .secret input { font-family:ui-monospace,Consolas,monospace; letter-spacing:.04em; background:#f6f7fb; }
@@ -235,17 +239,17 @@
 <body>
 <div class="login hidden" id="loginBox">
   <div class="card">
-    <h3>Đăng nhập SocialHub</h3>
-    <label>Tên</label><input id="lgName" autocomplete="username">
+    <h3 id="lgTitle">Đăng nhập SocialHub</h3>
+    <div id="lgNameRow"><label>Tên</label><input id="lgName" autocomplete="username"></div>
     <label>Mật khẩu</label><input id="lgPass" type="password" autocomplete="current-password">
-    <button class="b p" id="lgBtn" style="margin-top:14px;width:100%">Đăng nhập</button>
-    <p class="small mute">Quên mật khẩu: nhờ quản lý đặt lại ở Cài đặt → Thành viên.</p>
+    <button class="b p" id="lgBtn" style="margin-top:14px;width:100%">Vào</button>
+    <p class="small mute" id="lgHint">Quên mật khẩu: nhờ quản lý đặt lại ở Cài đặt → Thành viên.</p>
   </div>
 </div>
 
 <header>
   <h1><i></i><span>SocialHub</span></h1>
-  <div id="projects"></div>
+  <div id="projects"></div><input type="file" id="pjFile" accept=".md,.markdown,.txt" hidden>
   <div id="userBox"></div>
 </header>
 
@@ -468,6 +472,13 @@
       <div class="card"><h3>Chi phí & lượt dùng Claude (30 ngày)</h3><div id="stUsage"></div></div>
     </div>
     <div class="card mgrOnly" style="margin-top:16px">
+      <div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Dự án & kênh</h3>
+        <span style="display:flex;gap:6px"><a class="b sm auto" href="/static/du_an_mau.md" download="du_an_mau.md">Tải file mẫu</a>
+        <button class="b p sm auto" onclick="pickProjectFile()">📄 Import dự án (.md)</button></span></div>
+      <p class="small mute" style="margin:6px 0 0">Thêm dự án bằng 1 file .md: dòng đầu <code># Tên dự án</code>, các dòng <code>- Facebook: link</code>, <code>- TikTok: @tên</code>… Import file cùng tên dự án = cập nhật.</p>
+      <div class="tw" id="stProjects" style="margin-top:10px"></div>
+    </div>
+    <div class="card mgrOnly" style="margin-top:16px">
       <h3>Thành viên & đăng nhập</h3>
       <p class="small mute" style="margin-top:0">Chưa ai có mật khẩu: không cần đăng nhập, mỗi người chọn "Tôi là…" ở góc phải. Đặt mật khẩu cho một <b>quản lý</b> là bật đăng nhập cho cả team. Quản lý: duyệt bài, sửa quy tắc, cài đặt. Nhân viên: chỉ thấy các dự án được giao.</p>
       <div class="tw" id="stMembers"></div>
@@ -516,7 +527,7 @@ const MN = {followers:'Follower', reach:'Lượt tiếp cận', views:'Lượt x
             comments:'Bình luận', shares:'Chia sẻ', saves:'Lượt lưu', profile_views:'Lượt xem hồ sơ', media_count:'Số bài/video', engagements:'Tương tác'};
 const chip = (s, map, cls) => `<span class="chip s-${cls||s}">${esc((map||{})[s] ?? s)}</span>`;
 let BRANDS = [], ACC = {}, ALLACC = {}, CAMPS = [], MEMBERS = [], ALLMEMBERS = [], charts = {};
-let ME = null, LOGIN = false, ROLE = 'manager';
+let ME = null, LOGIN = false, ROLE = 'manager', GATE = false, GATE_ON = false;
 const ls = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }, set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
 let BRAND = ls.get('sh_brand') || '';
 let VIEW_ALL = false;
@@ -553,7 +564,7 @@ async function api(path, opt={}) {
   if (opt.body && !(opt.body instanceof FormData)) headers['Content-Type'] = 'application/json';
   const r = await fetch(path, {...opt, headers});
   const d = await r.json().catch(()=>({}));
-  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('Cần đăng nhập'); }
+  if (r.status === 401 && path !== '/api/login' && path !== '/api/gate') { showLogin(d.detail === 'Cần mật khẩu'); throw new Error('Cần đăng nhập'); }
   if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : (r.statusText || 'Lỗi'));
   return d;
 }
@@ -584,16 +595,21 @@ function md(src){
 }
 
 // ---------------- đăng nhập & người dùng ----------------
-function showLogin(){ $('#loginBox').classList.remove('hidden'); $('#lgName').focus(); }
+function showLogin(gate){ GATE = !!gate;
+  $('#lgTitle').textContent = GATE ? 'Nhập mật khẩu để vào SocialHub' : 'Đăng nhập SocialHub';
+  $('#lgNameRow').classList.toggle('hidden', GATE);
+  $('#lgHint').textContent = GATE ? 'Không biết mật khẩu: hỏi quản lý.' : 'Quên mật khẩu: nhờ quản lý đặt lại ở Cài đặt → Thành viên.';
+  $('#loginBox').classList.remove('hidden'); (GATE ? $('#lgPass') : $('#lgName')).focus(); }
 $('#lgBtn').onclick = async () => {
-  try { await api('/api/login', J('POST', {name: $('#lgName').value.trim(), password: $('#lgPass').value}));
+  try { if (GATE) { await api('/api/gate', J('POST', {password: $('#lgPass').value})); $('#lgPass').value = ''; location.reload(); return; }
+    await api('/api/login', J('POST', {name: $('#lgName').value.trim(), password: $('#lgPass').value}));
     $('#loginBox').classList.add('hidden'); $('#lgPass').value = ''; await boot(); } catch(e){ toast(e.message); } };
 $('#lgPass').onkeydown = e => { if (e.key === 'Enter') $('#lgBtn').click(); };
 async function logout(){ await api('/api/logout', {method:'POST'}).catch(()=>{}); location.reload(); }
 
 function renderUser(){
   if (LOGIN) { $('#userBox').innerHTML = `<span><b>${esc(ME)}</b> <span class="mute">${ROLE==='manager'?'Quản lý':'Nhân viên'}</span></span><button class="b sm" onclick="logout()">Đăng xuất</button>`; return; }
-  $('#userBox').innerHTML = `<span class="mute">Tôi là</span><select id="meSel">${'<option value="">— chọn —</option>' + ALLMEMBERS.map(m => `<option ${m.name===ME?'selected':''}>${esc(m.name)}</option>`).join('')}</select>`;
+  $('#userBox').innerHTML = `<span class="mute">Tôi là</span><select id="meSel">${'<option value="">— chọn —</option>' + ALLMEMBERS.map(m => `<option ${m.name===ME?'selected':''}>${esc(m.name)}</option>`).join('')}</select>` + (GATE_ON ? '<button class="b sm" onclick="logout()" title="Thoát (lần sau phải nhập lại mật khẩu)">Thoát</button>' : '');
   $('#meSel').onchange = e => { ME = e.target.value || null; ls.set('sh_me', ME || ''); refresh(); };
 }
 function applyRole(){ document.querySelectorAll('.mgr').forEach(el => el.classList.toggle('hidden', !isMgr()));
@@ -619,7 +635,8 @@ function renderProjects(){
   $('#projects').innerHTML = (BRANDS.length > 1 ? `<button class="all ${TAB==='agency'?'on':''}" onclick="showTab('agency')"><span class="pdot"></span>Tất cả dự án</button>` : '') +
     BRANDS.map(b => `<button style="--pc:${projColor(b.id)}" class="${b.id===BRAND && !GLOBAL_TABS.includes(TAB)?'on':''}" onclick="selectProject('${b.id}')"><span class="pdot"></span>${esc(b.name)}
     <span class="cnt">${b.accounts.length} kênh</span>${b.overdue?`<span class="badge" title="Việc quá hạn">${b.overdue}</span>`:''}</button>`).join('')
-    || '<span class="mute">Chưa có dự án nào trong config/accounts.yaml</span>';
+    || '<span class="mute">Chưa có dự án nào</span>';
+  $('#projects').insertAdjacentHTML('beforeend', `<button class="addp" onclick="pickProjectFile()" title="Thêm/cập nhật dự án bằng 1 file .md">+ Dự án</button>`);
 }
 
 async function loadMeta(){
@@ -1048,7 +1065,7 @@ const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-w
 const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.9 17.9A10.1 10.1 0 0 1 12 20c-7 0-11-8-11-8a18.5 18.5 0 0 1 5.1-5.9M9.9 4.2A9.1 9.1 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.2 3.2M14.1 14.1a3 3 0 1 1-4.2-4.2M1 1l22 22"/></svg>';
 let PW_SHOWN = null, pwTimer = null;
 function openModal(title, icon, html){ $('#mTitle').textContent = title; $('#mIcon').innerHTML = icon; $('#mBody').innerHTML = html; $('#modal').classList.remove('hidden'); $('#mShade').classList.remove('hidden'); }
-function closeModal(){ $('#modal').classList.add('hidden'); $('#mShade').classList.add('hidden'); $('#mBody').innerHTML = ''; PW_SHOWN = null; clearTimeout(pwTimer); }
+function closeModal(){ $('#modal').classList.remove('wide'); $('#modal').classList.add('hidden'); $('#mShade').classList.add('hidden'); $('#mBody').innerHTML = ''; PW_SHOWN = null; clearTimeout(pwTimer); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) closeModal(); });
 function openCred(k){
   const a = ALLACC[k] || {}, c = CREDS[k] || {};
@@ -1136,7 +1153,13 @@ async function loadSettings(){
       <td class="small">${fmtTs(t.deleted_at)} · ${esc(t.deleted_by||'')}</td><td><button class="b sm" onclick="restoreItem('${t.kind}',${t.id})">Khôi phục</button>${isMgr()?` <button class="b sm danger" onclick="purgeItem('${t.kind}',${t.id})">Xóa hẳn</button>`:''}</td></tr>`).join('') + '</table>' : '<span class="small mute">Thùng rác trống.</span>';
   $('#logList').innerHTML = logs.length ? '<table>' + logs.map(x => `<tr><td class="small mute" style="white-space:nowrap">${fmtTs(x.ts)}</td><td>${chip(x.level)}</td><td class="pre small">${esc(x.message)}</td></tr>`).join('') + '</table>' : '<span class="mute">Chưa có.</span>';
   if (!isMgr()) return;
-  const [mem, bk, tk] = await Promise.all([api('/api/members?include_inactive=true'), api('/api/backups'), api('/api/settings/token')]);
+  const [mem, bk, tk, pj] = await Promise.all([api('/api/members?include_inactive=true'), api('/api/backups'), api('/api/settings/token'), api('/api/projects')]);
+  PROJCFG = pj;
+  $('#stProjects').innerHTML = pj.length ? '<table><tr><th>Dự án</th><th>Kênh</th><th></th></tr>' + pj.map(p => `<tr>
+      <td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${projColor(p.id)}"></span> <b>${esc(p.name)}</b></td>
+      <td>${p.channels.map(c => `<span class="chip" title="${esc(c.handle||'')}">${esc(PL[c.platform]||c.platform)}${c.handle?': '+esc(c.handle.length>28?c.handle.slice(0,28)+'…':c.handle):''}${c.demo?' (giả)':''}</span>`).join(' ') || '<span class="mute small">chưa có kênh</span>'}</td>
+      <td style="white-space:nowrap"><button class="b sm" onclick="editProject('${p.id}')">Sửa</button> <button class="b sm danger" onclick="hideProject('${p.id}')">Ẩn</button></td></tr>`).join('') + '</table>'
+    : '<span class="mute">Chưa có dự án nào. Bấm "+ Thêm dự án".</span>';
   $('#stMembers').innerHTML = '<table><tr><th>Tên</th><th>Kỹ năng</th><th>Dự án</th><th>Vai trò</th><th>Mật khẩu</th><th>Hoạt động</th></tr>' + mem.map(m => `<tr>
       <td>${esc(m.name)}</td><td><input value="${esc(m.skills||'')}" onchange="updMember(${m.id},{skills:this.value})"></td>
       <td><input value="${esc(m.brands||'*')}" onchange="updMember(${m.id},{brands:this.value})" title="* = mọi dự án; hoặc mã dự án cách nhau bởi dấu phẩy"></td>
@@ -1151,6 +1174,80 @@ async function loadSettings(){
   $('#stToken').innerHTML = `<p class="small mute" style="margin-top:0">Thêm vào cấu hình MCP của Claude Desktop (sửa đường dẫn cho đúng máy). Giữ mã này bí mật; ai có mã là Claude của người đó sửa được dữ liệu.</p>
     <div class="row"><input readonly value="${esc(tk.token)}" id="tkVal"><button class="b sm auto" onclick="navigator.clipboard.writeText($('#tkVal').value).then(()=>toast('Đã sao chép'))">Sao chép</button><button class="b sm auto danger" onclick="rotateToken()">Đổi mã</button></div>
     <pre class="code">${esc(cfg)}</pre>`;
+}
+// ---------------- dự án & kênh (sửa từ web, không cần vào máy chủ) ----------------
+let PROJCFG = [];
+const EDIT_PL = ['facebook', 'instagram', 'tiktok', 'youtube'];
+// Import dự án từ file .md: đọc file -> hiện bảng kiểm tra -> người import sửa nếu sai -> Xác nhận mới lưu
+function pickProjectFile(){ const f = $('#pjFile'); f.value = ''; f.click(); }
+$('#pjFile').onchange = async e => {
+  const file = e.target.files[0]; if (!file) return;
+  const fd = new FormData(); fd.append('file', file);
+  try { openImport(await api('/api/projects/parse', {method: 'POST', body: fd})); } catch(err){ toast(err.message); }
+};
+function openImport(d){
+  const ex = d.existing;
+  openModal(ex ? `Cập nhật dự án "${ex.name}"` : 'Kiểm tra dự án trước khi thêm', '📄', `
+    <p class="small mute" style="margin:8px 0 0">Đọc từ file <b>${esc(d.filename)}</b>. Kiểm tra từng mục, sai thì sửa trực tiếp, đúng thì bấm <b>Xác nhận</b>.</p>
+    ${ex ? `<div class="imp-note">Đã có dự án tên này. Xác nhận sẽ <b>cập nhật</b> kênh và thông tin dự án (bản cũ được lưu lại).</div>` : ''}
+    ${!d.name ? `<div class="imp-note">Không thấy tên dự án trong file (dòng đầu dạng <code># Tên dự án</code>). Hãy nhập tên bên dưới.</div>` : ''}
+    <label style="margin-top:12px">Tên dự án</label><input id="imName" value="${esc(d.name)}" placeholder="vd: Cà phê Mộc">
+    <label style="margin-top:14px">Kênh mạng xã hội</label>
+    <table class="imp-tbl"><tr><th style="width:40px">Có</th><th style="width:110px">Kênh</th><th>Link / tên kênh</th><th style="width:110px"></th></tr>
+    ${d.channels.map(c => `<tr><td><input type="checkbox" id="imc_${c.platform}" ${c.on ? 'checked' : ''}></td>
+      <td><b>${PL[c.platform]}</b></td>
+      <td><input id="imh_${c.platform}" value="${esc(c.handle || '')}" placeholder="(không bắt buộc)" oninput="if(this.value) $('#imc_${c.platform}').checked = true"></td>
+      <td class="small">${c.from_file ? '<span class="chip s-done">từ file</span>' : c.on ? '<span class="chip">đã có</span>' : '<span class="mute">không có</span>'}</td></tr>`).join('')}
+    </table>
+    <label style="margin-top:14px">Thông tin dự án (Claude đọc phần này khi làm việc)</label>
+    <textarea id="imKn" rows="14" style="font-family:ui-monospace,Consolas,monospace;font-size:12.5px">${esc(d.knowledge)}</textarea>
+    <div style="display:flex;gap:8px;margin-top:16px"><button class="b p" onclick="confirmImport()">✔ Xác nhận${ex ? ' cập nhật' : ' thêm dự án'}</button><button class="b" onclick="closeModal()">Huỷ</button></div>`);
+  $('#modal').classList.add('wide');
+}
+async function confirmImport(){
+  const body = {name: $('#imName').value.trim(), knowledge: $('#imKn').value,
+    channels: EDIT_PL.filter(k => $('#imc_' + k).checked).map(k => ({platform: k, handle: $('#imh_' + k).value.trim()}))};
+  if (!body.name) return toast('Nhập tên dự án');
+  try {
+    const r = await api('/api/projects/import', J('POST', body));
+    closeModal(); toast(r.created ? `Đã thêm dự án ${r.name}` : `Đã cập nhật dự án ${r.name}`);
+    BRAND = r.id; ls.set('sh_brand', r.id);
+    await loadMeta(); if (TAB === 'settings') loadSettings(); else if (!GLOBAL_TABS.includes(TAB)) refresh();
+  } catch(e){ toast(e.message); }
+}
+function editProject(id){
+  const p = id ? PROJCFG.find(x => x.id === id) : null;
+  const ch = Object.fromEntries((p?.channels || []).map(c => [c.platform, c]));
+  openModal(p ? 'Sửa dự án' : 'Thêm dự án', '📁', `
+    <label>Tên dự án</label><input id="pjName" value="${esc(p?.name || '')}" placeholder="vd: Cà phê Mộc">
+    <label style="margin-top:14px">Kênh mạng xã hội (tick kênh dự án có)</label>
+    ${EDIT_PL.map(k => `<div style="display:flex;gap:10px;align-items:center;margin-top:8px">
+      <label style="display:flex;gap:6px;align-items:center;margin:0;min-width:110px;cursor:pointer"><input type="checkbox" id="pjc_${k}" ${ch[k] ? 'checked' : ''} style="width:auto;margin:0"> ${PL[k]}</label>
+      <input id="pjh_${k}" value="${esc(ch[k]?.handle || '')}" placeholder="Link hoặc tên kênh (không bắt buộc)" oninput="if(this.value) $('#pjc_${k}').checked = true">
+    </div>`).join('')}
+    ${p?.channels.some(c => c.api) ? '<p class="small mute">Kênh đã nối API giữ nguyên cấu hình API.</p>' : ''}
+    <div style="display:flex;gap:8px;margin-top:18px"><button class="b p" onclick="saveProject(${p ? `'${p.id}'` : 'null'})">Lưu</button><button class="b" onclick="closeModal()">Huỷ</button></div>`);
+  $('#pjName').focus();
+}
+async function saveProject(id){
+  const body = {name: $('#pjName').value.trim(), channels: EDIT_PL.filter(k => $('#pjc_' + k).checked).map(k => ({platform: k, handle: $('#pjh_' + k).value.trim()}))};
+  if (!body.name) return toast('Nhập tên dự án');
+  if (id) {
+    const old = PROJCFG.find(p => p.id === id);
+    const gone = old.channels.filter(c => !body.channels.some(x => x.platform === c.platform));
+    if (gone.length && !confirm(`Bỏ kênh ${gone.map(c => PL[c.platform] || c.platform).join(', ')} khỏi dự án?\n(Số liệu cũ vẫn được giữ.)`)) return;
+  }
+  try {
+    const r = await api(id ? `/api/projects/${id}` : '/api/projects', J(id ? 'PATCH' : 'POST', body));
+    closeModal(); toast(id ? 'Đã lưu' : 'Đã thêm dự án');
+    if (!id) { BRAND = r.id; ls.set('sh_brand', r.id); }
+    await loadMeta(); loadSettings();
+  } catch(e){ toast(e.message); }
+}
+async function hideProject(id){
+  const p = PROJCFG.find(x => x.id === id);
+  if (!confirm(`Ẩn dự án "${p.name}"?\n\nViệc, bài, số liệu vẫn được giữ. Thêm lại dự án cùng tên là hiện lại.`)) return;
+  try { await api(`/api/projects/${id}`, {method: 'DELETE'}); toast('Đã ẩn dự án'); await loadMeta(); loadSettings(); } catch(e){ toast(e.message); }
 }
 async function updMember(id, body){ try { await api(`/api/members/${id}`, J('PATCH', body)); toast('Đã lưu'); await loadMeta(); loadSettings(); } catch(e){ toast(e.message); loadSettings(); } }
 async function setPw(id){ const pw = prompt('Mật khẩu mới (tối thiểu 6 ký tự):'); if (!pw) return; await updMember(id, {password: pw});
@@ -1174,7 +1271,8 @@ async function refresh(){
 }
 async function boot(){
   const me = await api('/api/me');
-  LOGIN = me.login_required;
+  LOGIN = me.login_required; GATE_ON = me.gate_enabled;
+  if (me.gate) return showLogin(true);
   if (LOGIN && !me.user) return showLogin();
   if (LOGIN) { ME = me.user.name; ROLE = me.user.role; } else { ME = ls.get('sh_me') || null; ROLE = 'manager'; }
   await loadMeta();

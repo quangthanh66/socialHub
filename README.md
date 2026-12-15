@@ -26,7 +26,18 @@ Tool chạy trên một máy Windows, mở bằng trình duyệt tại `http://l
 
 ---
 
-## 1. Cài đặt (khoảng 10 phút)
+## 0. Cài lên máy chủ nội bộ bằng 1 file (khuyên dùng)
+
+1. Trên máy dev: `.venv\Scripts\python.exe windows\build_setup.py` → tạo `dist\SocialHub-Setup.cmd` (chỉ chứa mã nguồn, không có `.env`, `accounts.yaml`, `data/`).
+2. Chép file đó sang máy chủ (máy văn phòng bật 24/7), bấm đúp, bấm **Yes** khi Windows hỏi quyền.
+3. Bộ cài tự làm: cài Python, thư viện, Git, Claude Code → hỏi tên các dự án, **mật khẩu chung** (lưu ở `SITE_PASSWORD` trong `.env`), tên các thành viên → mở tường lửa cho mạng văn phòng → (tuỳ chọn) cài Tailscale trên **máy chủ** và bật **Funnel** để có link `https://<tên-máy>.<tailnet>.ts.net` dùng từ bất cứ đâu → tự chạy cùng Windows, không cho máy ngủ.
+4. Đăng nhập Claude Code khi cửa sổ Claude hiện ra (gõ `/exit` khi xong).
+5. **Nhân viên không cần cài gì:** mở link (trong văn phòng `http://<IP máy chủ>:8800`, ở ngoài dùng link https), nhập mật khẩu chung, chọn "Tôi là…". Link được lưu ra Desktop máy chủ. Nhập sai 10 lần/15 phút thì máy đó bị khoá 15 phút. Ai có mật khẩu chung đều có quyền quản lý (kể cả xem mật khẩu kênh), nên dùng mật khẩu dài nếu mở link Internet.
+6. **Cập nhật bản mới:** đóng gói lại rồi chạy file mới trên máy chủ. Dữ liệu (`data/`), `.env`, `config/accounts.yaml`, file thông tin dự án đã sửa đều giữ nguyên.
+
+Cài ở `C:\SocialHub`. Nên chạy bộ cài bằng chính tài khoản Windows sẽ dùng máy (Claude đăng nhập theo tài khoản Windows), và bật tự đăng nhập Windows để mất điện vẫn tự chạy lại.
+
+## 1. Cài đặt thủ công (khoảng 10 phút)
 
 1. Cài **Python 3.11 trở lên** từ python.org. Khi cài, nhớ tick **"Add Python to PATH"**.
 2. Giải nén thư mục `socialhub` vào ví dụ `C:\socialhub`.
@@ -53,7 +64,9 @@ Muốn máy khác trong mạng LAN mở: bật đăng nhập như trên, trong `
 
 ## 3. Khai báo thương hiệu và kênh
 
-Sao chép mẫu từ `config/accounts.example.yaml` vào `config/accounts.yaml`. Mỗi brand khai báo những kênh nó có.
+**Cách dễ nhất (ai cũng làm được):** bấm **+ Dự án** trên thanh dự án (hoặc Cài đặt → Dự án & kênh → Import), chọn 1 file `.md` (mẫu: `static/du_an_mau.md`, có nút Tải file mẫu). Tool đọc tên dự án (dòng `# ...`), các kênh (dòng `- Facebook: link`, `- TikTok: @tên`…) và nội dung thông tin dự án, rồi hiện bảng để kiểm tra/sửa; bấm **Xác nhận** mới lưu. Import file trùng tên dự án = cập nhật (bản cũ được lưu). Quản lý còn có nút Sửa / Ẩn dự án, từ máy nào cũng được (ẩn dự án vẫn giữ dữ liệu; thêm lại cùng tên là hiện lại). Tool ghi vào `config/accounts.yaml`, bản cũ lưu ở `data/accounts.yaml.bak`.
+
+Kết nối API số liệu (token) thì sửa tay file `config/accounts.yaml` trên máy chủ theo mẫu `config/accounts.example.yaml`. Mỗi brand khai báo những kênh nó có.
 Kênh nào chưa có API thì để `{}` hoặc chỉ ghi `handle` → số liệu nhập tay / CSV / Claude.
 Không cần khởi động lại tool: tool đọc lại file này mỗi lần dùng.
 

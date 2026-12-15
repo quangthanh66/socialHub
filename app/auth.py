@@ -7,13 +7,16 @@
     * token tạm cho mỗi lần chạy yêu cầu, bị khóa vào đúng dự án + yêu cầu đó.
 """
 import hashlib
+import hmac
 import secrets
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote
 
 from fastapi import HTTPException, Request
 
+from .config import SITE_PASSWORD
 from .db import execute, kv_get, kv_set, one, query
 
 SESSION_COOKIE = "sh_session"
@@ -40,6 +43,53 @@ def check_password(pw, stored):
 
 def login_required():
     return bool(one("SELECT id FROM members WHERE active=1 AND password_hash IS NOT NULL AND password_hash!=''"))
+
+
+# ---------- mật khẩu chung (SITE_PASSWORD) ----------
+
+GATE_COOKIE = "sh_gate"
+GATE_DAYS = 90
+_fails = {}                 # ip -> [thời điểm nhập sai]
+_f_lock = threading.Lock()
+
+
+def gate_enabled():
+    return bool(SITE_PASSWORD)
+
+
+def gate_value():
+    """Giá trị cookie: đổi mật khẩu chung => mọi máy phải nhập lại."""
+    s = kv_get("gate_secret")
+    if not s:
+        s = secrets.token_hex(32)
+        kv_set("gate_secret", s)
+    return hmac.new(s.encode(), SITE_PASSWORD.encode(), "sha256").hexdigest()
+
+
+def gate_ok(request: Request):
+    return not gate_enabled() or secrets.compare_digest(request.cookies.get(GATE_COOKIE, "") or "", gate_value())
+
+
+def check_site_password(pw):
+    return gate_enabled() and secrets.compare_digest((pw or "").encode(), SITE_PASSWORD.encode())
+
+
+def client_key(request: Request):
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return fwd or (request.client.host if request.client else "?")
+
+
+def gate_blocked(key, limit=10, window=900):
+    now = time.time()
+    with _f_lock:
+        lst = [x for x in _fails.get(key, []) if now - x < window]
+        _fails[key] = lst
+        return len(lst) >= limit
+
+
+def gate_fail(key):
+    with _f_lock:
+        _fails.setdefault(key, []).append(time.time())
 
 
 # ---------- token ----------
@@ -99,6 +149,8 @@ def resolve(request: Request):
                     "kind": "claude", "run": run}
         if secrets.compare_digest(tok, api_token()):
             return {"name": actor_hdr or "Claude", "role": "claude", "brands": "*", "kind": "claude", "run": None}
+        return None
+    if not gate_ok(request):
         return None
     if login_required():
         m = _member_by_session(request.cookies.get(SESSION_COOKIE))
