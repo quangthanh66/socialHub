@@ -294,7 +294,7 @@
 <header>
   <h1><i></i><span>SocialHub<small>Quản lý marketing</small></span></h1>
   <div id="projects"></div><input type="file" id="pjFile" accept=".md,.markdown,.txt,.zip" hidden>
-  <button class="b sm" id="credBtn" style="width:auto;white-space:nowrap" title="Gói & credit của workspace" onclick="showTab('settings');setTimeout(()=>$('#billCard').scrollIntoView({behavior:'smooth'}),300)">💎 …</button>
+  <button class="b sm saasOnly" id="credBtn" style="width:auto;white-space:nowrap" title="Gói & credit của workspace" onclick="showTab('settings');setTimeout(()=>$('#billCard').scrollIntoView({behavior:'smooth'}),300)">💎 …</button>
   <button class="b p sm hidden" id="bcHdrBtn" style="width:auto;white-space:nowrap" title="Claude mở trình duyệt của máy để đọc số liệu các kênh" onclick="openBC()">🔄 Đồng bộ số liệu</button>
   <button class="icobtn" id="themeBtn" title="Đổi tông màu giao diện" onclick="openTheme()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
   <div id="userBox"></div>
@@ -319,7 +319,7 @@
   </details>
   <div id="channels"></div>
   <nav class="bottom" id="nav2">
-    <button data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Gói, Credit & Cài đặt</button>
+    <button data-tab="settings" id="navSettingsBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span id="navSettingsLbl">Cài đặt</span></button>
   </nav>
 </aside>
 
@@ -535,11 +535,11 @@
   <!-- CÀI ĐẶT -->
   <section id="tab-settings" class="hidden">
     <div class="grid g2" style="align-items:start">
-      <div class="card"><h3>Workspace & thành viên</h3><div id="stWs"></div></div>
+      <div class="card saasOnly"><h3>Workspace & thành viên</h3><div id="stWs"></div></div>
       <div class="card"><h3>Tài khoản của tôi</h3><div id="stAcc"></div></div>
     </div>
-    <div class="card" style="margin-top:16px" id="billCard"><h3>Gói & credit</h3><div id="stBill"></div></div>
-    <div class="card adminOnly" style="margin-top:16px"><h3>Bảng giá, doanh thu & credit (quản trị)</h3><div id="stBillAdm"></div></div>
+    <div class="card saasOnly" style="margin-top:16px" id="billCard"><h3>Gói & credit</h3><div id="stBill"></div></div>
+    <div class="card adminOnly saasOnly" style="margin-top:16px"><h3>Bảng giá, doanh thu & credit (quản trị)</h3><div id="stBillAdm"></div></div>
     <div class="card adminOnly" style="margin-top:16px"><h3>🖥️ Giám sát VPS & Checklist sẵn sàng mở bán (quản trị)</h3><div id="stSys"><span class="mute small">Đang tải…</span></div></div>
     <div class="grid g2 adminOnly" style="margin-top:16px;align-items:start">
       <div class="card"><h3>Tình trạng hệ thống</h3><div id="stHealth"></div></div>
@@ -740,8 +740,13 @@ $('#lgBtn').onclick = async () => {
 ['#lgPass','#lgEmail','#lgName'].forEach(id => $(id).onkeydown = e => { if (e.key === 'Enter') $('#lgBtn').click(); });
 async function logout(){ await api('/api/logout', {method:'POST'}).catch(()=>{}); location.reload(); }
 
+const isInternal = () => !!(MEINFO && MEINFO.internal_mode);
 function renderUser(){
   const me = MEINFO || {}, ws = me.workspaces || [];
+  if (isInternal()) {
+    $('#userBox').innerHTML = `<span title="${esc(me.user.email)}"><b>${esc(ME)}</b> <span class="mute">${IS_ADMIN ? 'Quản trị' : 'Nội bộ'}</span></span><button class="b sm" onclick="logout()">Đăng xuất</button>`;
+    return;
+  }
   $('#userBox').innerHTML = `<select id="wsSel" title="Workspace đang mở" style="max-width:180px">${ws.map(w => `<option value="${w.id}" ${me.workspace && w.id===me.workspace.id?'selected':''}>${esc(w.name)}</option>`).join('')}<option value="new">+ Tạo workspace mới…</option></select>
     <span title="${esc(me.user.email)}"><b>${esc(ME)}</b> <span class="mute">${{owner:'Chủ', member:'Thành viên', viewer:'Chỉ xem'}[WS_ROLE] || ''}${IS_ADMIN ? ' · Quản trị' : ''}</span></span><button class="b sm" onclick="logout()">Đăng xuất</button>`;
   $('#wsSel').onchange = async e => {
@@ -749,10 +754,15 @@ function renderUser(){
       try { await api('/api/workspaces', J('POST', {name: n})); location.reload(); } catch(err){ toast(err.message); renderUser(); } return; }
     try { await api('/api/workspaces/switch', J('POST', {workspace_id: +e.target.value})); ls.set('sh_brand', ''); location.reload(); } catch(err){ toast(err.message); } };
 }
-function applyRole(){ document.querySelectorAll('.mgr').forEach(el => el.classList.toggle('hidden', !isMgr()));
+function applyRole(){
+  const intM = isInternal();
+  document.querySelectorAll('.mgr').forEach(el => el.classList.toggle('hidden', !isMgr()));
   document.querySelectorAll('.mgrOnly').forEach(el => el.classList.toggle('hidden', !isMgr()));
-  document.querySelectorAll('.adminOnly').forEach(el => el.classList.toggle('hidden', !IS_ADMIN));
-  $('#bcHdrBtn').classList.toggle('hidden', !isMgr()); }
+  document.querySelectorAll('.adminOnly').forEach(el => el.classList.toggle('hidden', !IS_ADMIN || (intM && el.classList.contains('saasOnly'))));
+  document.querySelectorAll('.saasOnly').forEach(el => { if (intM) el.classList.add('hidden'); else if (!el.classList.contains('adminOnly')) el.classList.remove('hidden'); });
+  if ($('#navSettingsLbl')) $('#navSettingsLbl').textContent = intM ? 'Cài đặt' : 'Gói, Credit & Cài đặt';
+  $('#bcHdrBtn').classList.add('hidden');
+}
 function noticeBar(){
   const me = MEINFO, out = [];
   (me.invites || []).forEach(i => out.push(`Bạn được mời vào workspace <b>${esc(i.workspace_name)}</b>. <button class="b sm" onclick="acceptInv('${esc(i.token)}')">Nhận lời mời</button>`));
@@ -1551,6 +1561,7 @@ const vnd = n => (+n || 0).toLocaleString('vi-VN') + 'đ';
 const LEDGER_VI = {grant:'Cộng', hold:'Giữ/dùng', capture:'Hoàn tất', release:'Hoàn lại', expire:'Hết hạn', admin:'Quản trị', plan:'Gói'};
 const PAY_VI = {pending:'Chờ thanh toán', paid:'Đã thanh toán', cancelled:'Đã hủy', expired:'Hết hạn'};
 async function loadCredit(){
+  if (isInternal()) { $('#credBtn').classList.add('hidden'); return; }
   try { const b = await api('/api/billing/balance');
     $('#credBtn').innerHTML = b.tier === 'internal' ? '💎 Nội bộ' : `💎 ${b.balance.toLocaleString('vi-VN')} credit${b.tier === 'vip' ? ' · VIP' : ''}`;
   } catch(e){ $('#credBtn').classList.add('hidden'); }
@@ -2149,8 +2160,8 @@ async function openMediaComposer(opts){
     <label class="auto" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="mcIncVoice" checked onchange="refreshMediaQuote()" style="width:auto"> Kèm giọng đọc</label>
     <label class="auto" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="mcSubs" checked style="width:auto"> Phụ đề tiếng Việt</label>
     <label class="auto" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="mcLogo" style="width:auto"> Chèn logo dự án</label></div>`;
-  h += `<div id="mcQuote" class="card" style="margin-top:12px;padding:12px"><span class="small mute">Đang tính báo giá…</span></div>
-    <div class="row" style="margin-top:12px;gap:8px"><button class="b p auto" onclick="submitMediaJob('${kind}', ${wid || 'null'})">Lấy báo giá & tiếp tục →</button><span></span></div>`;
+  h += `${isInternal() ? '' : '<div id="mcQuote" class="card" style="margin-top:12px;padding:12px"><span class="small mute">Đang tính báo giá…</span></div>'}
+    <div class="row" style="margin-top:12px;gap:8px"><button class="b p auto" onclick="submitMediaJob('${kind}', ${wid || 'null'})">${isInternal() ? (kind === 'voice' ? '🎙️ Tạo giọng đọc ngay' : '🎬 Tạo video ngay') : 'Lấy báo giá & tiếp tục →'}</button><span></span></div>`;
   openDrawer(kind === 'voice' ? '🎙️ Tạo giọng đọc mới' : '🎬 Cấu hình tạo video', h);
   window.MC_KIND = kind;
   refreshMediaQuote();
@@ -2183,7 +2194,11 @@ async function submitMediaJob(kind, workId){
   const body = {kind, config: collectMediaCfg(kind)};
   if (workId) body.work_id = workId;
   else { body.brand_id = BRAND; body.title = ($('#mcTitle').value || '').trim(); body.script_text = ($('#mcText').value || '').trim(); }
-  try { const j = await api('/api/media/jobs', J('POST', body)); loadMediaList(); openMediaJob(j.id); } catch(e){ toast(e.message); }
+  try {
+    const j = await api('/api/media/jobs', J('POST', body));
+    if (isInternal()) { await api(`/api/media/jobs/${j.id}/confirm`, J('POST', {})); toast('Đang tạo…'); }
+    loadMediaList(); openMediaJob(j.id);
+  } catch(e){ toast(e.message); }
 }
 async function openMediaJob(id, ver){
   clearTimeout(MD_TIMER);

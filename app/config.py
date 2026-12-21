@@ -25,6 +25,10 @@ STATS_INTERVAL_MINUTES = int(os.getenv("STATS_INTERVAL_MINUTES", "60"))
 # Tài khoản nhập số liệu tay/qua Claude: quá số ngày này chưa cập nhật thì dashboard nhắc
 STALE_STATS_DAYS = int(os.getenv("STALE_STATS_DAYS", "2"))
 
+# Chế độ nội bộ (1 = mặc định để team công ty dùng chung toàn bộ dự án, ẩn thanh toán/credit/workspace;
+# đặt INTERNAL_MODE=0 trong .env khi mở bán SaaS cho khách ngoài)
+INTERNAL_MODE = os.getenv("INTERNAL_MODE", "1").strip().lower() not in ("0", "false", "no", "off")
+
 PLATFORMS = ["facebook", "instagram", "youtube", "tiktok", "demo"]
 
 

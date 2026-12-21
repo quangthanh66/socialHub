@@ -1,0 +1,57 @@
+# Hướng dẫn bung & chạy SocialHub trên máy chủ nội bộ
+
+Tài liệu này dùng cho **máy chủ nội bộ** (máy có đăng nhập sẵn tài khoản Claude Code, Google Flow, Voice GPU local).
+Có thể làm tay bằng 3 lệnh bên dưới, **hoặc mở Claude Code trên máy chủ và bảo: *"Đọc file DEPLOY_NOI_BO.md và chạy giúp tôi"*.**
+
+---
+
+## 1. Kéo code mới nhất từ GitHub
+- **Nếu lần đầu tải về máy chủ:**
+  ```cmd
+  git clone https://github.com/quangthanh66/socialHub.git
+  cd socialHub
+  ```
+- **Nếu đã có sẵn thư mục `socialHub` trên máy chủ:**
+  ```cmd
+  cd socialHub
+  git pull origin main
+  ```
+
+## 2. Bung dự án & chạy ngay (1 lệnh duy nhất)
+- **Chạy cho máy chủ & mạng nội bộ (`http://localhost:8800`):**
+  ```cmd
+  run.cmd
+  ```
+- **Chạy + tự mở link HTTPS công khai miễn phí (Cloudflare Tunnel, không cần thẻ Visa) để mọi nhân viên từ xa / điện thoại đều vào được:**
+  ```cmd
+  run_public.cmd
+  ```
+
+`run.cmd` tự động làm hết các bước sau:
+1. Kiểm tra & tự cài **Python 3.12** và **ffmpeg** (qua `winget`) nếu máy chưa có.
+2. Tạo môi trường ảo `.venv` và cài đầy đủ thư viện trong `requirements.txt`.
+3. Tạo file `.env` mặc định với **`INTERNAL_MODE=1`** (ẩn thanh toán/credit/workspace, mọi nhân viên đăng nhập đều xem & xử lý được toàn bộ dự án/kênh).
+4. Tự khởi động SocialHub tại `http://localhost:8800` (tự bật lại nếu crash).
+
+## 3. Tận dụng Claude + Voice GPU local có sẵn trên máy chủ (KHÔNG cần API key)
+- **Claude:** chỉ cần máy chủ đã đăng nhập sẵn lệnh `claude` (Claude Code). Mọi nút AI trên web (*AI tạo lại từng field*, *AI tạo toàn bộ nội dung*, *Phân tích & gợi ý lịch*, *Tạo dự án bằng AI*) tự động chạy qua `claude` trên máy, **không cần `ANTHROPIC_API_KEY`**.
+- **Voice GPU local (tùy chọn):** mở file `.env`, bỏ dấu `#` và điền địa chỉ server TTS local trên máy, ví dụ:
+  ```env
+  LOCAL_VOICE_URL=http://127.0.0.1:8001/v1/audio/speech
+  ```
+- **Google Flow local (tùy chọn):** nếu có bridge local tạo video, điền `GOOGLE_FLOW_URL=...` trong `.env`.
+- **Google Drive dự án (tùy chọn):** nếu muốn gắn Google Drive (`drive.file`), điền `GOOGLE_OAUTH_CLIENT_ID` và `GOOGLE_OAUTH_CLIENT_SECRET` vào `.env`.
+- Sau khi sửa `.env`, đóng cửa sổ `run.cmd` và mở lại để áp dụng.
+
+## 4. Vào sử dụng
+1. Mở `http://localhost:8800` (hoặc link `https://*.trycloudflare.com` nếu chạy `run_public.cmd`).
+2. **Tài khoản đầu tiên đăng ký** sẽ tự động là **Quản trị hệ thống**.
+3. Các nhân viên khác tự bấm **Đăng ký** là vào làm chung toàn bộ dự án/kênh ngay, không cần mời workspace.
+4. *(Tùy chọn mở trong mạng LAN công ty)*: sửa `HOST=0.0.0.0` trong `.env` rồi khởi động lại `run.cmd` để máy khác trong cùng Wi-Fi/LAN mở qua `http://<IP-máy-chủ>:8800`.
+
+## 5. Cập nhật khi có tính năng mới từ GitHub
+```cmd
+git pull origin main
+run.cmd
+```
+*(Toàn bộ dữ liệu trong `data/` và cấu hình `.env` luôn được giữ nguyên, không bị ghi đè khi `git pull`.)*

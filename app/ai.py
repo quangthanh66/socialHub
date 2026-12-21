@@ -5,9 +5,12 @@ Cần ANTHROPIC_API_KEY trong .env. Mọi lần gọi được ghi vào bảng a
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 from datetime import datetime, timedelta, timezone
 
+from .config import INTERNAL_MODE
 from .db import execute, now_iso, one, query
 
 MODEL = os.getenv("AI_MODEL", "claude-opus-5-5")
@@ -99,8 +102,13 @@ class AIError(Exception):
     pass
 
 
+def claude_cli():
+    cmd = os.getenv("CLAUDE_CMD", "claude").strip() or "claude"
+    return shutil.which(cmd) or ""
+
+
 def enabled():
-    return bool(os.getenv("ANTHROPIC_API_KEY"))
+    return bool(os.getenv("ANTHROPIC_API_KEY")) or (INTERNAL_MODE and bool(claude_cli()))
 
 
 _client = None
@@ -161,9 +169,52 @@ def _parse_json(text):
     raise AIError("AI trả kết quả không đọc được, thử lại.")
 
 
+def _run_via_cli(wid, uid, purpose, system, content, schema):
+    """Chế độ nội bộ: dùng tài khoản Claude đăng nhập sẵn trên máy (lệnh `claude`) khi chưa có ANTHROPIC_API_KEY."""
+    cli = claude_cli()
+    if not cli:
+        raise AIError("Máy chủ chưa có ANTHROPIC_API_KEY và chưa cài lệnh `claude` (Claude Code).")
+    parts = [system, "", "--- DỮ LIỆU & YÊU CẦU ---"]
+    if isinstance(content, list):
+        for blk in content:
+            if isinstance(blk, dict) and blk.get("type") == "text":
+                parts.append(blk.get("text") or "")
+    else:
+        parts.append(str(content or ""))
+    parts += [
+        "",
+        "--- YÊU CẦU ĐỊNH DẠNG ĐẦU RA ---",
+        "CHỈ trả về DUY NHẤT 1 đối tượng JSON hợp lệ (không giải thích thêm, không bọc markdown) tuân thủ đúng JSON Schema sau:",
+        json.dumps(schema, ensure_ascii=False),
+    ]
+    prompt = "\n".join(parts)
+    cmd = [cli, "-p", "--output-format", "text"]
+    m = os.getenv("CLAUDE_MODEL", "").strip()
+    if m:
+        cmd += ["--model", m]
+    try:
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    except subprocess.TimeoutExpired:
+        raise AIError("Claude trên máy chạy quá thời gian (5 phút), thử lại.")
+    except OSError as e:
+        raise AIError(f"Không gọi được lệnh claude trên máy: {e}")
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout or "").strip()[:250]
+        raise AIError(f"Claude trên máy báo lỗi: {err or 'mã thoát ' + str(r.returncode)}")
+    out = _parse_json(r.stdout)
+    execute(
+        "INSERT INTO ai_usage(workspace_id, user_id, purpose, model, input_tokens, output_tokens, cache_read, cache_write, "
+        "web_searches, cost_usd, ok, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (wid, uid, purpose, "claude-cli-local", 0, 0, 0, 0, 0, 0.0, 1, now_iso()),
+    )
+    return out
+
+
 def run(wid, uid, purpose, system, content, schema, effort="medium", web=False, max_tokens=16000):
-    """1 lần hỏi Claude, trả về dict đúng schema. web=True cho phép Claude tự đọc/tìm trên web (chạy phía Anthropic)."""
-    if not enabled():
+    """1 lần hỏi Claude, trả về dict đúng schema. Ưu tiên ANTHROPIC_API_KEY; nội bộ tự fallback sang Claude CLI trên máy."""
+    if not os.getenv("ANTHROPIC_API_KEY"):
+        if INTERNAL_MODE and claude_cli():
+            return _run_via_cli(wid, uid, purpose, system, content, schema)
         raise AIError("Máy chủ chưa có ANTHROPIC_API_KEY (Claude API). Quản trị viên thêm vào file .env rồi khởi động lại.")
     check_quota(wid)
     import anthropic

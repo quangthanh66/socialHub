@@ -25,7 +25,7 @@ from . import posts as posts_mod
 from . import projfiles
 from . import browser_collect
 from .auth import actor, check_brand, is_claude, require_admin, require_manager, require_owner, user
-from .config import (BASE_DIR, DATA_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, PORT, STALE_STATS_DAYS, _yaml_brands, get_brand,
+from .config import (BASE_DIR, DATA_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, INTERNAL_MODE, PORT, STALE_STATS_DAYS, _yaml_brands, get_brand,
                      load_brands, read_accounts_raw, slug, write_accounts_raw)
 from .db import execute, kv_get, kv_set, log, now_iso, one, query, save_stat
 from .platforms import all_adapters
@@ -271,7 +271,7 @@ def static_file(name: str):
 def _me(request):
     u = getattr(request.state, "user", None)
     out = {"login_required": True, "gate": not auth.gate_ok(request), "gate_enabled": auth.gate_enabled(),
-           "version": VERSION, "has_users": accounts.user_count() > 0, "mail": mailer.enabled(), "user": None}
+           "internal_mode": INTERNAL_MODE, "version": VERSION, "has_users": accounts.user_count() > 0, "mail": mailer.enabled(), "user": None}
     if not u:
         return out
     if u.get("kind") != "user":

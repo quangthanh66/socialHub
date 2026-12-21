@@ -184,12 +184,20 @@ def veo_key():
     return (os.getenv("GEMINI_API_KEY") or os.getenv("VEO_API_KEY") or "").strip()
 
 
+def local_voice_url():
+    return os.getenv("LOCAL_VOICE_URL", "").strip()
+
+
+def google_flow_url():
+    return os.getenv("GOOGLE_FLOW_URL", "").strip()
+
+
 def elevenlabs_enabled():
-    return bool(elevenlabs_key())
+    return bool(elevenlabs_key() or local_voice_url())
 
 
 def veo_enabled():
-    return bool(veo_key())
+    return bool(veo_key() or google_flow_url())
 
 
 def ffmpeg_path():
@@ -395,13 +403,25 @@ def _resolve_voice_id(voice_id):
 
 
 def synthesize_voice(text, voice_id, wid, uid):
-    """Gọi ElevenLabs TTS -> (mp3_bytes, cost_usd)."""
-    if not elevenlabs_enabled():
-        raise MediaError("Máy chủ chưa có ELEVENLABS_API_KEY trong .env. Quản trị viên thêm key rồi khởi động lại.")
+    """Gọi Voice GPU local (nếu cấu hình LOCAL_VOICE_URL) hoặc ElevenLabs TTS -> (mp3_bytes, cost_usd)."""
     clean_text = (text or "").strip()
     if not clean_text:
         raise MediaError("Không có lời đọc để tạo giọng.")
     vid = _resolve_voice_id(voice_id)
+    lv = local_voice_url()
+    if lv:
+        try:
+            r = httpx.post(lv, json={"input": clean_text[:5000], "text": clean_text[:5000], "voice": vid, "model": "tts-1", "response_format": "mp3"}, timeout=180)
+            if r.status_code >= 400:
+                raise MediaError(f"Voice GPU local lỗi ({r.status_code}): {r.text[:200]}")
+            _record_usage(wid, uid, "local_voice_gpu", "voice-gpu-local", len(clean_text), 0.0)
+            return r.content, 0.0
+        except MediaError:
+            raise
+        except httpx.HTTPError as e:
+            raise MediaError(f"Không kết nối được server Voice GPU local ({lv}): {e}")
+    if not elevenlabs_enabled():
+        raise MediaError("Máy chủ chưa có LOCAL_VOICE_URL hoặc ELEVENLABS_API_KEY trong .env.")
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{vid}"
     headers = {"xi-api-key": elevenlabs_key(), "Accept": "audio/mpeg", "Content-Type": "application/json"}
     payload = {
@@ -431,13 +451,35 @@ def synthesize_voice(text, voice_id, wid, uid):
 # ---------- Google Veo API ----------
 
 def generate_veo_clip(prompt, aspect_ratio, duration_sec, quality, wid, uid):
-    """Gọi Google Gemini/Veo API tạo 1 clip video MP4 -> (mp4_bytes, cost_usd)."""
-    if not veo_enabled():
-        raise MediaError("Máy chủ chưa có GEMINI_API_KEY (hoặc VEO_API_KEY) trong .env. Quản trị viên thêm key rồi khởi động lại.")
-    key = veo_key()
-    model = VEO_MODEL_HIGH if quality == "high" else VEO_MODEL_STANDARD
+    """Gọi Google Flow local bridge (nếu cấu hình GOOGLE_FLOW_URL) hoặc Google Gemini/Veo API -> (mp4_bytes, cost_usd)."""
     veo_ratio = aspect_ratio if aspect_ratio in ("16:9", "9:16") else "9:16"
     clip_dur = max(5, min(8, int(duration_sec or 6)))
+    gf = google_flow_url()
+    if gf:
+        try:
+            r = httpx.post(gf, json={"prompt": prompt[:2000], "aspect_ratio": veo_ratio, "duration": clip_dur, "quality": quality}, timeout=480)
+            if r.status_code >= 400:
+                raise MediaError(f"Google Flow local lỗi ({r.status_code}): {r.text[:200]}")
+            ct = (r.headers.get("content-type") or "").lower()
+            if "json" in ct:
+                u = (r.json() or {}).get("video_url") or ""
+                if not u:
+                    raise MediaError("Google Flow local không trả file video.")
+                vr = httpx.get(u, follow_redirects=True, timeout=180)
+                vr.raise_for_status()
+                data = vr.content
+            else:
+                data = r.content
+            _record_usage(wid, uid, "google_flow_local", "google-flow-local", clip_dur, 0.0)
+            return data, 0.0
+        except MediaError:
+            raise
+        except httpx.HTTPError as e:
+            raise MediaError(f"Không kết nối được Google Flow local ({gf}): {e}")
+    if not veo_enabled():
+        raise MediaError("Máy chủ chưa có GOOGLE_FLOW_URL hoặc GEMINI_API_KEY trong .env.")
+    key = veo_key()
+    model = VEO_MODEL_HIGH if quality == "high" else VEO_MODEL_STANDARD
     base = "https://generativelanguage.googleapis.com/v1beta"
     headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
     payload = {

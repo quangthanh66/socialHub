@@ -214,6 +214,9 @@ def find_item(kind, iid):
 # ---------- gói của workspace ----------
 
 def _internal(wid):
+    from .config import INTERNAL_MODE
+    if INTERNAL_MODE:
+        return True
     return bool(wid) and wid == kv_get("legacy_workspace_id")
 
 

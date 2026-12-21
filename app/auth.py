@@ -17,7 +17,7 @@ from urllib.parse import unquote
 
 from fastapi import HTTPException, Request
 
-from .config import SITE_PASSWORD
+from .config import INTERNAL_MODE, SITE_PASSWORD
 from . import accounts
 from .db import execute, kv_get, kv_set, one, query
 
@@ -148,6 +148,11 @@ def resolve(request: Request):
         return None
     wid = sess["workspace_id"]
     role = sess["ws_role"]
+    if INTERNAL_MODE:
+        # Chế độ nội bộ: ai đăng nhập vào cũng xem & xử lý được toàn bộ dự án/kênh của hệ thống
+        return {"name": sess["name"], "role": "manager", "kind": "user", "brands": "*",
+                "id": sess["id"], "email": sess["email"], "ws": wid, "ws_role": "owner", "is_admin": bool(sess["is_admin"]),
+                "verified": True, "token": sess["token"], "run": None}
     return {"name": sess["name"], "role": "viewer" if role == "viewer" else "manager", "kind": "user",
             "id": sess["id"], "email": sess["email"], "ws": wid, "ws_role": role, "is_admin": bool(sess["is_admin"]),
             "verified": bool(sess["email_verified"]), "token": sess["token"],
@@ -212,7 +217,13 @@ def run_request_id(request: Request):
 
 
 def members(brand_id=None, active_only=True, wid=None):
-    """Người trong workspace (của dự án brand_id, hoặc workspace wid): tên dùng để giao việc."""
+    """Người trong workspace (hoặc toàn bộ nhân viên công ty khi bật INTERNAL_MODE): tên dùng để giao việc."""
+    if INTERNAL_MODE:
+        rows = query("SELECT id, name, email, is_admin, status FROM users ORDER BY id")
+        return [{"id": m["id"], "name": m["name"], "email": m["email"],
+                 "role": "owner" if m["is_admin"] else "member", "skills": "", "brands": "*",
+                 "active": 1 if m["status"] == "active" else 0}
+                for m in rows if not active_only or m["status"] == "active"]
     if brand_id and not wid:
         wid = accounts.project_workspace(brand_id)
     if not wid:
