@@ -1,0 +1,23 @@
+# SocialHub reverse proxy (Caddy v2) — tự cấp & tự gia hạn HTTPS (Let's Encrypt)
+# Thay app.tenmien.vn bằng tên miền thật của bạn trước khi reload Caddy.
+
+app.tenmien.vn {
+    encode zstd gzip
+
+    request_body {
+        max_size 520MB
+    }
+
+    reverse_proxy 127.0.0.1:8800 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Real-IP {remote_host}
+        flush_interval -1
+    }
+
+    log {
+        output file /var/log/caddy/socialhub.log {
+            roll_size 20mb
+            roll_keep 10
+        }
+    }
+}

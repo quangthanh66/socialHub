@@ -1,7 +1,6 @@
-"""Cấu hình chung: đọc .env và config/accounts.yaml."""
+"""Cấu hình chung: đọc .env; danh sách dự án nằm trong database (bảng projects)."""
 import os
 import re
-import shutil
 import unicodedata
 from pathlib import Path
 
@@ -29,14 +28,20 @@ STALE_STATS_DAYS = int(os.getenv("STALE_STATS_DAYS", "2"))
 PLATFORMS = ["facebook", "instagram", "youtube", "tiktok", "demo"]
 
 
-def load_brands():
-    """Trả về danh sách brand từ accounts.yaml."""
+def _yaml_brands():
+    """Dự án trong config/accounts.yaml (bản cũ). Chỉ dùng để chuyển 1 lần vào database."""
     if not ACCOUNTS_FILE.exists():
         return []
     with open(ACCOUNTS_FILE, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
+    return data.get("brands", []) or []
+
+
+def load_brands():
+    """Danh sách dự án (từ database, bảng projects). Mỗi dự án có workspace_id."""
+    from .accounts import read_projects
     brands = []
-    for b in data.get("brands", []) or []:
+    for b in read_projects():
         b.setdefault("name", b["id"])
         b.setdefault("language", "vi")
         b["accounts"] = {k: (v or {}) for k, v in (b.get("accounts") or {}).items() if k in PLATFORMS}
@@ -52,9 +57,6 @@ def load_brands():
 
 # ---------- sửa danh sách dự án từ web ----------
 EDITABLE_PLATFORMS = ["facebook", "instagram", "tiktok", "youtube"]
-ACCOUNTS_HEADER = ("# Danh sách dự án & kênh. Sửa được trên web: Cài đặt → Dự án & kênh.\n"
-                   "# File này có thể chứa token API, KHÔNG gửi cho ai. Mẫu API: config/accounts.example.yaml\n\n")
-
 
 def slug(name):
     s = name.replace("đ", "d").replace("Đ", "D")
@@ -63,22 +65,15 @@ def slug(name):
 
 
 def read_accounts_raw():
-    data = {}
-    if ACCOUNTS_FILE.exists():
-        with open(ACCOUNTS_FILE, encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-    data["brands"] = data.get("brands") or []
-    return data
+    """Mọi dự án (mọi workspace), dạng {"brands": [...]} như accounts.yaml cũ. Lọc theo workspace ở nơi gọi."""
+    from .accounts import read_projects
+    return {"brands": read_projects()}
 
 
 def write_accounts_raw(data):
-    """Ghi an toàn: lưu bản cũ vào data/accounts.yaml.bak rồi thay file một lần."""
-    ACCOUNTS_FILE.parent.mkdir(exist_ok=True)
-    if ACCOUNTS_FILE.exists():
-        shutil.copy(ACCOUNTS_FILE, DATA_DIR / "accounts.yaml.bak")
-    tmp = ACCOUNTS_FILE.with_suffix(".tmp")
-    tmp.write_text(ACCOUNTS_HEADER + yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    os.replace(tmp, ACCOUNTS_FILE)
+    """Ghi lại danh sách dự án vào database (dự án không còn trong danh sách = ẩn)."""
+    from .accounts import write_projects
+    write_projects(data.get("brands") or [])
 
 
 def get_brand(brand_id):

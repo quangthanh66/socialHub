@@ -16,21 +16,22 @@ from typing import Optional
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import auth, backup, claude_runner, jobs, updater, vault
+from . import accounts, ai, auth, backup, billing, claude_runner, gdrive, jobs, learning, mailer, media, oauth, ops, payos, updater, vault
 from . import posts as posts_mod
 from . import projfiles
 from . import browser_collect
-from .auth import actor, check_brand, is_claude, require_manager, user
-from .config import (BASE_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, PORT, STALE_STATS_DAYS, get_brand, load_brands,
-                     read_accounts_raw, slug, write_accounts_raw)
+from .auth import actor, check_brand, is_claude, require_admin, require_manager, require_owner, user
+from .config import (BASE_DIR, DATA_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, PORT, STALE_STATS_DAYS, _yaml_brands, get_brand,
+                     load_brands, read_accounts_raw, slug, write_accounts_raw)
 from .db import execute, kv_get, kv_set, log, now_iso, one, query, save_stat
 from .platforms import all_adapters
 
-VERSION = "2.3.0"
+VERSION = "3.7.0"
+_STARTED_AT = time.time()
 ND = "deleted_at IS NULL"          # chưa bị xóa (xóa mềm -> thùng rác)
 TRASH_DAYS = 30
 
@@ -164,6 +165,19 @@ def _seed_demo():
 
 @asynccontextmanager
 async def lifespan(app):
+    accounts.ensure_schema()
+    n = accounts.migrate_yaml(_yaml_brands)
+    if n:
+        log("INFO", f"Đã chuyển {n} dự án từ config/accounts.yaml vào database (workspace chính)")
+    accounts.fix_orphan_projects()
+    billing.ensure_schema()
+    ai.ensure_schema()
+    media.ensure_schema()
+    oauth.ensure_schema()
+    learning.ensure_schema()
+    gdrive.ensure_schema()
+    ai.recover_stale()
+    media.recover_stale()
     _seed_defaults()
     _seed_demo()
     auth.api_token()
@@ -171,6 +185,10 @@ async def lifespan(app):
     jobs.scheduler.add_job(run_due_schedules, "interval", minutes=1, id="schedules")
     jobs.scheduler.add_job(lambda: backup.run_backup("auto"), "cron", hour=20, minute=0, id="backup")   # 03:00 giờ VN
     jobs.scheduler.add_job(purge_old_trash, "cron", hour=20, minute=30, id="trash")
+    jobs.scheduler.add_job(billing.daily_job, "cron", hour=17, minute=5, id="billing_daily")       # 00:05 giờ VN
+    jobs.scheduler.add_job(media.cleanup_expired, "cron", hour=20, minute=45, id="media_cleanup")  # 03:45 giờ VN
+    jobs.scheduler.add_job(oauth.sync_all, "interval", hours=6, id="oauth_sync")
+    jobs.scheduler.add_job(check_pending_payments, "interval", minutes=2, id="payments")
     jobs.JOBS["backup"] = lambda: backup.run_backup("tay")
     claude_runner.start()
     browser_collect.reset_stale()
@@ -197,7 +215,11 @@ _mcp_http = _mcp_srv.mcp.streamable_http_app(
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
 app.router.routes.extend(r for r in _mcp_http.routes if getattr(r, "path", "") == "/mcp")
 
-PUBLIC = {"/", "/api/me", "/api/login", "/api/logout", "/api/gate"}
+PUBLIC = {"/", "/api/me", "/healthz", "/legal/terms", "/legal/privacy",
+          "/api/auth/login", "/api/auth/register", "/api/auth/forgot", "/api/auth/reset",
+          "/api/auth/verify", "/api/logout", "/api/gate", "/api/browser-collect/ping", "/api/billing/payos/webhook"}
+# người "chỉ xem" vẫn được làm các việc này (tài khoản của chính mình, đổi workspace, nhận lời mời)
+VIEWER_WRITE_OK = ("/api/logout", "/api/auth/", "/api/account", "/api/workspaces")
 
 
 @app.middleware("http")
@@ -205,18 +227,28 @@ async def guard(request: Request, call_next):
     """Xác định người gọi + chống CSRF: mọi lệnh ghi phải có header X-SocialHub (form web khác không gửi được)."""
     path = request.url.path
     if path.startswith("/static/") or path == "/":
-        return await call_next(request)
+        return ops.apply_security_headers(request, await call_next(request))
+    if path in ("/api/auth/login", "/api/auth/register", "/api/auth/forgot") and request.method == "POST":
+        lim = {"/api/auth/login": (30, 300), "/api/auth/register": (15, 900), "/api/auth/forgot": (8, 900)}[path]
+        if not ops.check_rate_limit(path, auth.client_key(request), lim[0], lim[1]):
+            return ops.apply_security_headers(request, JSONResponse({"detail": "Gửi yêu cầu quá nhanh, vui lòng thử lại sau ít phút."}, status_code=429))
     u = auth.resolve(request)
-    if u is None and path not in PUBLIC:
-        return JSONResponse({"detail": "Cần đăng nhập" if auth.gate_ok(request) else "Cần mật khẩu"}, status_code=401)
+    is_oauth_cb = ((path.startswith("/api/oauth/") or path == "/api/gdrive/callback") and path.endswith("/callback") and request.method == "GET")
+    if u is None and path not in PUBLIC and not is_oauth_cb and not (path.startswith("/api/invites/") and request.method == "GET"):
+        return ops.apply_security_headers(request, JSONResponse({"detail": "Cần đăng nhập" if auth.gate_ok(request) else "Cần mật khẩu"}, status_code=401))
     request.state.user = u
     if path == "/mcp":     # chỉ nhận mã kết nối Claude (header), không nhận cookie trình duyệt => không cần chống CSRF
         if not u or u.get("kind") != "claude":
-            return JSONResponse({"detail": "Cần header X-SocialHub-Token (mã kết nối ở Cài đặt)"}, status_code=401)
-        return await call_next(request)
+            return ops.apply_security_headers(request, JSONResponse({"detail": "Cần header X-SocialHub-Token (mã kết nối ở Cài đặt)"}, status_code=401))
+        return ops.apply_security_headers(request, await call_next(request))
+    if path == "/api/billing/payos/webhook":       # PayOS gọi vào (không có cookie/header của web), tự kiểm tra chữ ký
+        return ops.apply_security_headers(request, await call_next(request))
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-socialhub") != "1":
-        return JSONResponse({"detail": "Thiếu header X-SocialHub"}, status_code=403)
-    return await call_next(request)
+        return ops.apply_security_headers(request, JSONResponse({"detail": "Thiếu header X-SocialHub"}, status_code=403))
+    if u and u.get("kind") == "user" and u["role"] == "viewer" and request.method not in ("GET", "HEAD", "OPTIONS") \
+            and not path.startswith(VIEWER_WRITE_OK) and not path.startswith("/api/invites/"):
+        return ops.apply_security_headers(request, JSONResponse({"detail": "Bạn chỉ có quyền xem trong workspace này"}, status_code=403))
+    return ops.apply_security_headers(request, await call_next(request))
 
 
 @app.get("/")
@@ -236,16 +268,28 @@ def static_file(name: str):
 # Đăng nhập
 # =====================================================================
 
-class LoginIn(BaseModel):
-    name: str
-    password: str
+def _me(request):
+    u = getattr(request.state, "user", None)
+    out = {"login_required": True, "gate": not auth.gate_ok(request), "gate_enabled": auth.gate_enabled(),
+           "version": VERSION, "has_users": accounts.user_count() > 0, "mail": mailer.enabled(), "user": None}
+    if not u:
+        return out
+    if u.get("kind") != "user":
+        out["user"] = {"name": u["name"], "role": u["role"], "kind": u["kind"]}
+        return out
+    ws = accounts.user_workspaces(u["id"])
+    cur = next((w for w in ws if w["id"] == u["ws"]), None)
+    out["user"] = {"id": u["id"], "name": u["name"], "email": u["email"], "role": u["role"], "kind": "user",
+                   "ws_role": u["ws_role"], "is_admin": u["is_admin"], "verified": u["verified"]}
+    out["workspace"] = cur
+    out["workspaces"] = ws
+    out["invites"] = accounts.invites_for_email(u["email"])
+    return out
 
 
 @app.get("/api/me")
 def me(request: Request):
-    u = getattr(request.state, "user", None)
-    return {"login_required": auth.login_required(), "user": u and {k: u[k] for k in ("name", "role", "brands", "kind")},
-            "gate": not auth.gate_ok(request), "gate_enabled": auth.gate_enabled(), "version": VERSION}
+    return _me(request)
 
 
 class GateIn(BaseModel):
@@ -268,16 +312,91 @@ def gate(request: Request, body: GateIn):
     return r
 
 
-@app.post("/api/login")
-def login(body: LoginIn):
-    m = one("SELECT * FROM members WHERE name=? AND active=1", (body.name.strip(),))
-    if not m or not m["password_hash"] or not auth.check_password(body.password, m["password_hash"]):
-        raise HTTPException(401, "Sai tên hoặc mật khẩu")
-    r = JSONResponse({"ok": True, "name": m["name"], "role": m["role"]})
-    r.set_cookie(auth.SESSION_COOKIE, auth.create_session(m["id"]), max_age=auth.SESSION_DAYS * 86400,
-                 httponly=True, samesite="strict")
-    log("INFO", f"{m['name']} đăng nhập")
+def _secure(request):
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+def _login_response(request, uid, payload=None, wid=None):
+    r = JSONResponse(payload or {"ok": True})
+    r.set_cookie(auth.SESSION_COOKIE, accounts.create_session(uid, wid), max_age=accounts.SESSION_DAYS * 86400,
+                 httponly=True, samesite="lax", secure=_secure(request))
     return r
+
+
+def _check_pw(pw):
+    if len(pw or "") < 8:
+        raise HTTPException(400, "Mật khẩu tối thiểu 8 ký tự")
+    if len(pw) > 200:
+        raise HTTPException(400, "Mật khẩu quá dài")
+
+
+def _limit(request, what, limit=10, window=900):
+    key = f"{what}:{auth.client_key(request)}"
+    if auth.gate_blocked(key, limit, window):
+        raise HTTPException(429, "Thử quá nhiều lần, đợi 15 phút rồi thử lại")
+    return key
+
+
+def _send_verify(request, uid, email):
+    t = accounts.new_email_token(uid, "verify", 72)
+    link = f"{mailer.public_url(request)}/?verify={t}"
+    mailer.send(email, "Xác minh email SocialHub", f"Chào bạn,\n\nBấm link sau để xác minh email:\n{link}\n\n"
+                "Link có hiệu lực 72 giờ. Nếu bạn không đăng ký SocialHub, hãy bỏ qua email này.")
+    return link
+
+
+class RegisterIn(BaseModel):
+    email: str
+    name: str = ""
+    password: str
+    invite: Optional[str] = None
+
+
+@app.post("/api/auth/register")
+def register(request: Request, body: RegisterIn):
+    key = _limit(request, "register", 10, 3600)
+    _check_pw(body.password)
+    inv = accounts.invite_info(body.invite) if body.invite else None
+    try:
+        uid = accounts.create_user(body.email, body.name, auth.hash_password(body.password),
+                                   verified=bool(inv and inv["email"] == accounts.norm_email(body.email)))
+    except ValueError as e:
+        auth.gate_fail(key)
+        raise HTTPException(400, str(e))
+    u = accounts.get_user(uid)
+    wid = None
+    if inv:
+        try:
+            wid = accounts.accept_invite(body.invite, uid, u["email"])
+        except (ValueError, PermissionError):
+            wid = None
+    if not u["email_verified"]:
+        _send_verify(request, uid, u["email"])
+    log("INFO", f"Tài khoản mới: {u['name']}" + (" (quản trị hệ thống)" if u["is_admin"] else ""))
+    return _login_response(request, uid, {"ok": True, "is_admin": bool(u["is_admin"])}, wid)
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/api/auth/login")
+def login(request: Request, body: LoginIn):
+    key = _limit(request, "login")
+    try:
+        email = accounts.norm_email(body.email)
+    except ValueError:
+        email = ""
+    u = accounts.user_by_email(email) if email else None
+    if not u or not u["password_hash"] or not auth.check_password(body.password, u["password_hash"]):
+        auth.gate_fail(key)
+        time.sleep(0.5)
+        raise HTTPException(401, "Sai email hoặc mật khẩu")
+    if u["status"] != "active":
+        raise HTTPException(403, "Tài khoản đang bị khóa. Liên hệ quản trị.")
+    log("INFO", f"{u['name']} đăng nhập")
+    return _login_response(request, u["id"])
 
 
 @app.post("/api/logout")
@@ -287,6 +406,516 @@ def logout(request: Request):
     r.delete_cookie(auth.SESSION_COOKIE)
     r.delete_cookie(auth.GATE_COOKIE)
     return r
+
+
+class EmailIn(BaseModel):
+    email: str
+
+
+@app.post("/api/auth/forgot")
+def forgot(request: Request, body: EmailIn):
+    """Gửi link đặt lại mật khẩu. Luôn trả cùng 1 câu (không để lộ email nào có tài khoản)."""
+    _limit(request, "forgot", 5, 3600)
+    auth.gate_fail(f"forgot:{auth.client_key(request)}")
+    try:
+        u = accounts.user_by_email(accounts.norm_email(body.email))
+    except ValueError:
+        u = None
+    if u and u["status"] == "active":
+        t = accounts.new_email_token(u["id"], "reset", 2)
+        link = f"{mailer.public_url(request)}/?reset={t}"
+        if not mailer.send(u["email"], "Đặt lại mật khẩu SocialHub",
+                           f"Bấm link sau để đặt mật khẩu mới (hiệu lực 2 giờ):\n{link}\n\n"
+                           "Nếu bạn không yêu cầu, hãy bỏ qua email này."):
+            log("WARN", f"Chưa cấu hình gửi email: {u['name']} cần đặt lại mật khẩu, quản trị cấp mật khẩu tạm ở trang Quản trị")
+    return {"ok": True, "mail": mailer.enabled()}
+
+
+class ResetIn(BaseModel):
+    token: str
+    password: str
+
+
+@app.post("/api/auth/reset")
+def reset_password(request: Request, body: ResetIn):
+    _check_pw(body.password)
+    uid = accounts.use_email_token(body.token, "reset")
+    if not uid:
+        raise HTTPException(400, "Link đặt lại mật khẩu đã hết hạn hoặc đã dùng")
+    execute("UPDATE users SET password_hash=?, email_verified=1 WHERE id=?", (auth.hash_password(body.password), uid))
+    accounts.drop_user_sessions(uid)
+    return _login_response(request, uid)
+
+
+class TokenIn(BaseModel):
+    token: str
+
+
+@app.post("/api/auth/verify")
+def verify_email(body: TokenIn):
+    uid = accounts.use_email_token(body.token, "verify")
+    if not uid:
+        raise HTTPException(400, "Link xác minh đã hết hạn hoặc đã dùng")
+    execute("UPDATE users SET email_verified=1 WHERE id=?", (uid,))
+    return {"ok": True}
+
+
+@app.post("/api/auth/resend-verify")
+def resend_verify(request: Request):
+    u = user(request)
+    if u.get("kind") != "user":
+        raise HTTPException(403)
+    _limit(request, "verify", 5, 3600)
+    auth.gate_fail(f"verify:{auth.client_key(request)}")
+    _send_verify(request, u["id"], u["email"])
+    return {"ok": True, "mail": mailer.enabled()}
+
+
+class AccountIn(BaseModel):
+    name: Optional[str] = None
+    old_password: Optional[str] = None
+    password: Optional[str] = None
+
+
+@app.patch("/api/account")
+def update_account(request: Request, body: AccountIn):
+    u = user(request)
+    if u.get("kind") != "user":
+        raise HTTPException(403)
+    if body.name is not None:
+        n = body.name.strip()[:60]
+        if not n:
+            raise HTTPException(400, "Nhập tên")
+        execute("UPDATE users SET name=? WHERE id=?", (n, u["id"]))
+    if body.password is not None:
+        _check_pw(body.password)
+        row = one("SELECT password_hash FROM users WHERE id=?", (u["id"],))
+        if not auth.check_password(body.old_password or "", row["password_hash"]):
+            raise HTTPException(400, "Mật khẩu hiện tại không đúng")
+        execute("UPDATE users SET password_hash=? WHERE id=?", (auth.hash_password(body.password), u["id"]))
+        accounts.drop_user_sessions(u["id"], keep=u["token"])
+    return {"ok": True}
+
+
+# ---------- workspace ----------
+
+def _uid(request):
+    u = user(request)
+    if u.get("kind") != "user":
+        raise HTTPException(403, "Cần đăng nhập bằng tài khoản")
+    return u["id"]
+
+
+class WorkspaceIn(BaseModel):
+    name: str
+
+
+@app.post("/api/workspaces")
+def create_ws(request: Request, body: WorkspaceIn):
+    uid = _uid(request)
+    if len(accounts.user_workspaces(uid)) >= 20:
+        raise HTTPException(400, "Tối đa 20 workspace mỗi tài khoản")
+    wid = accounts.create_workspace(uid, body.name)
+    accounts.switch_workspace(user(request)["token"], uid, wid)
+    return {"id": wid}
+
+
+class SwitchIn(BaseModel):
+    workspace_id: int
+
+
+@app.post("/api/workspaces/switch")
+def switch_ws(request: Request, body: SwitchIn):
+    uid = _uid(request)
+    try:
+        accounts.switch_workspace(user(request)["token"], uid, body.workspace_id)
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    return {"ok": True}
+
+
+@app.patch("/api/workspace")
+def rename_ws(request: Request, body: WorkspaceIn):
+    require_owner(request)
+    n = body.name.strip()[:80]
+    if not n:
+        raise HTTPException(400, "Nhập tên workspace")
+    execute("UPDATE workspaces SET name=? WHERE id=?", (n, auth.current_ws(request)))
+    return {"ok": True}
+
+
+@app.get("/api/workspace/members")
+def ws_members(request: Request):
+    _uid(request)
+    wid = auth.current_ws(request)
+    out = {"members": accounts.workspace_members(wid), "invites": [], "roles": accounts.ROLE_VI}
+    if user(request).get("ws_role") == "owner":
+        base = mailer.public_url(request)
+        out["invites"] = [{**i, "link": f"{base}/?invite={i['token']}"} for i in accounts.pending_invites(wid)]
+    for i in out["invites"]:
+        i.pop("token", None)
+    return out
+
+
+class InviteIn(BaseModel):
+    email: str
+    role: str = "member"
+
+
+@app.post("/api/workspace/invites")
+def invite(request: Request, body: InviteIn):
+    require_owner(request)
+    _limit(request, "invite", 50, 3600)
+    auth.gate_fail(f"invite:{auth.client_key(request)}")
+    wid = auth.current_ws(request)
+    n = len(accounts.workspace_members(wid)) + len(accounts.pending_invites(wid))
+    lim = billing.limit(wid, "members")
+    if n >= 50 or (lim and n >= lim):
+        raise HTTPException(402, f"Gói hiện tại tối đa {lim or 50} người mỗi workspace (tính cả lời mời đang chờ)."
+                                 + (" Nâng cấp VIP ở Cài đặt → Gói & credit." if lim and lim < 50 else ""))
+    try:
+        t = accounts.create_invite(wid, body.email, body.role, user(request)["id"])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    link = f"{mailer.public_url(request)}/?invite={t}"
+    w = one("SELECT name FROM workspaces WHERE id=?", (wid,))
+    sent = mailer.send(accounts.norm_email(body.email), f"{actor(request)} mời bạn vào workspace {w['name']} trên SocialHub",
+                       f"{actor(request)} mời bạn cùng làm việc trong workspace \"{w['name']}\" "
+                       f"({accounts.ROLE_VI[body.role]}).\n\nBấm link để nhận lời mời (hiệu lực 7 ngày):\n{link}")
+    log("INFO", f"{actor(request)} mời 1 người vào workspace #{wid}")
+    return {"ok": True, "link": link, "sent": sent}
+
+
+class InviteDelIn(BaseModel):
+    email: str
+
+
+@app.post("/api/workspace/invites/cancel")
+def cancel_invite(request: Request, body: InviteDelIn):
+    require_owner(request)
+    execute("DELETE FROM invites WHERE workspace_id=? AND email=? AND accepted_at IS NULL",
+            (auth.current_ws(request), (body.email or "").strip().lower()))
+    return {"ok": True}
+
+
+@app.get("/api/invites/{token}")
+def invite_get(token: str):
+    r = accounts.invite_info(token)
+    if not r:
+        raise HTTPException(404, "Lời mời không còn hiệu lực (đã dùng hoặc quá 7 ngày)")
+    return {"workspace": r["workspace_name"], "inviter": r["inviter"], "email": r["email"],
+            "role": accounts.ROLE_VI.get(r["role"], r["role"]),
+            "has_account": bool(accounts.user_by_email(r["email"]))}
+
+
+@app.post("/api/invites/{token}/accept")
+def invite_accept(request: Request, token: str):
+    uid = _uid(request)
+    try:
+        wid = accounts.accept_invite(token, uid, user(request)["email"])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except PermissionError as e:
+        raise HTTPException(403, str(e))
+    accounts.switch_workspace(user(request)["token"], uid, wid)
+    return {"ok": True, "workspace_id": wid}
+
+
+class MemberRoleIn(BaseModel):
+    role: str
+
+
+@app.patch("/api/workspace/members/{uid}")
+def set_member_role(request: Request, uid: int, body: MemberRoleIn):
+    require_owner(request)
+    wid = auth.current_ws(request)
+    if body.role not in accounts.ROLES:
+        raise HTTPException(400, "Vai trò không hợp lệ")
+    if not accounts.member_role(wid, uid):
+        raise HTTPException(404, "Người này không ở trong workspace")
+    if body.role != "owner" and accounts.member_role(wid, uid) == "owner" and len(accounts.owners(wid)) <= 1:
+        raise HTTPException(400, "Workspace phải còn ít nhất 1 chủ")
+    accounts.add_member(wid, uid, body.role)
+    return {"ok": True}
+
+
+@app.delete("/api/workspace/members/{uid}")
+def remove_member(request: Request, uid: int):
+    """Chủ gỡ người khỏi workspace, hoặc tự rời workspace (uid = chính mình)."""
+    me_id = _uid(request)
+    wid = auth.current_ws(request)
+    if uid != me_id:
+        require_owner(request)
+    role = accounts.member_role(wid, uid)
+    if not role:
+        raise HTTPException(404, "Người này không ở trong workspace")
+    if role == "owner" and len(accounts.owners(wid)) <= 1:
+        raise HTTPException(400, "Bạn là chủ duy nhất: chuyển quyền chủ cho người khác trước khi rời")
+    if uid == me_id and len(accounts.user_workspaces(me_id)) <= 1:
+        raise HTTPException(400, "Đây là workspace duy nhất của bạn")
+    execute("DELETE FROM workspace_members WHERE workspace_id=? AND user_id=?", (wid, uid))
+    log("INFO", f"{actor(request)} gỡ 1 người khỏi workspace #{wid}")
+    return {"ok": True}
+
+
+# ---------- gói, credit, thanh toán ----------
+
+def _ws_or_403(request):
+    _uid(request)
+    wid = auth.current_ws(request)
+    if not wid:
+        raise HTTPException(400, "Chưa chọn workspace")
+    return wid
+
+
+@app.get("/api/billing")
+def billing_info(request: Request):
+    wid = _ws_or_403(request)
+    c = billing.config()
+    return {"plan": billing.ws_plan(wid), "balance": billing.balance(wid), "payos": payos.enabled(),
+            "plans": [p for p in c["plans"] if p.get("active")], "packs": [p for p in c["packs"] if p.get("active")],
+            "limits": c["limits"], "pack_days": c["pack_days"], "can_buy": user(request).get("ws_role") == "owner",
+            "usage": {"projects": len(accounts.workspace_brand_ids(wid)), "members": len(accounts.workspace_members(wid))},
+            "ledger": billing.ledger(wid, 60),
+            "payments": query("SELECT order_code, item_name, amount, credits, status, provider, created_at, paid_at FROM payments "
+                              "WHERE workspace_id=? ORDER BY id DESC LIMIT 30", (wid,))}
+
+
+@app.get("/api/billing/balance")
+def billing_balance(request: Request):
+    wid = _ws_or_403(request)
+    p = billing.ws_plan(wid)
+    return {"balance": billing.balance(wid), "tier": p["tier"], "expires_at": p["expires_at"]}
+
+
+class CheckoutIn(BaseModel):
+    kind: str
+    id: str
+
+
+@app.post("/api/billing/checkout")
+def billing_checkout(request: Request, body: CheckoutIn):
+    """Chủ workspace mua gói / credit: tạo đơn + link thanh toán PayOS (quét QR chuyển khoản)."""
+    require_owner(request)
+    wid = auth.current_ws(request)
+    _check_enum(body.kind, ["plan", "pack"], "kind")
+    if accounts.is_internal(wid):
+        raise HTTPException(400, "Workspace chính không cần mua gói")
+    if not payos.enabled():
+        raise HTTPException(503, "Cổng thanh toán chưa được bật. Liên hệ quản trị để thanh toán chuyển khoản.")
+    if one("SELECT COUNT(*) n FROM payments WHERE workspace_id=? AND status='pending' AND created_at > ?",
+           (wid, (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()))["n"] >= 10:
+        raise HTTPException(429, "Tạo quá nhiều đơn chưa thanh toán, thử lại sau")
+    try:
+        p = billing.create_payment(wid, user(request)["id"], body.kind, body.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    base = mailer.public_url(request)
+    code = p["order_code"]
+    try:
+        link = payos.create_link(code, p["amount"], f"SH{code % 10_000_000:07d}",
+                                 f"{base}/?pay=return&order={code}#settings", f"{base}/?pay=cancel&order={code}#settings",
+                                 p["item_name"])
+    except payos.PayOSError as e:
+        execute("UPDATE payments SET status='cancelled' WHERE order_code=?", (code,))
+        raise HTTPException(502, str(e))
+    execute("UPDATE payments SET checkout_url=?, provider_ref=? WHERE order_code=?",
+            (link.get("checkoutUrl"), link.get("paymentLinkId"), code))
+    log("INFO", f"{actor(request)} tạo đơn #{code}: {p['item_name']} {p['amount']:,}đ")
+    return {"order_code": code, "checkout_url": link.get("checkoutUrl"), "qr": link.get("qrCode")}
+
+
+def _check_payment(code):
+    """Hỏi PayOS trạng thái đơn; đã trả đủ -> kích hoạt (1 lần). -> trạng thái trong hub."""
+    p = one("SELECT * FROM payments WHERE order_code=?", (code,))
+    if not p:
+        return None
+    if p["status"] != "pending" or p["provider"] != "payos" or not payos.enabled():
+        return p["status"]
+    try:
+        info = payos.get_info(code)
+    except Exception as e:
+        log("WARN", f"Kiểm tra đơn #{code} lỗi: {e}")
+        return p["status"]
+    if payos.is_paid(info, p["amount"]):
+        billing.fulfill(code, int(info.get("amountPaid") or 0), provider_ref=info.get("id"), raw=info)
+        return "paid"
+    st = str(info.get("status") or "").upper()
+    if st in ("CANCELLED", "EXPIRED"):
+        execute("UPDATE payments SET status=? WHERE order_code=? AND status='pending'", (st.lower(), code))
+        return st.lower()
+    return "pending"
+
+
+def check_pending_payments():
+    """Mỗi 2 phút: đơn đang chờ (trong 1 ngày) -> hỏi PayOS (phòng khi tin báo không tới được máy chủ)."""
+    if not payos.enabled():
+        return
+    since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    for p in query("SELECT order_code FROM payments WHERE status='pending' AND provider='payos' AND created_at > ?", (since,)):
+        _check_payment(p["order_code"])
+
+
+@app.post("/api/billing/payments/{code}/check")
+def billing_check(request: Request, code: int):
+    wid = _ws_or_403(request)
+    p = one("SELECT workspace_id FROM payments WHERE order_code=?", (code,))
+    if not p or p["workspace_id"] != wid:
+        raise HTTPException(404, "Không có đơn này")
+    return {"status": _check_payment(code), "balance": billing.balance(wid), "plan": billing.ws_plan(wid)}
+
+
+@app.post("/api/billing/payos/webhook")
+async def payos_webhook(request: Request):
+    """PayOS báo có giao dịch. Chữ ký đúng -> tự hỏi lại PayOS rồi mới kích hoạt (không tin số liệu trong tin báo)."""
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"success": False}, status_code=400)
+    if not payos.verify_webhook(payload):
+        log("WARN", "Tin báo PayOS sai chữ ký, bỏ qua")
+        return JSONResponse({"success": False}, status_code=400)
+    code = (payload.get("data") or {}).get("orderCode")
+    if isinstance(code, int) and one("SELECT id FROM payments WHERE order_code=?", (code,)):
+        await run_in_threadpool(_check_payment, code)
+    return {"success": True}
+
+
+# ---------- quản trị: bảng giá, doanh thu, cộng/trừ credit ----------
+
+@app.get("/api/admin/billing")
+def admin_billing(request: Request):
+    require_admin(request)
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    return {"config": billing.config(), "payos": payos.enabled(),
+            "webhook_url": f"{mailer.public_url(request)}/api/billing/payos/webhook",
+            "revenue_month": one("SELECT COALESCE(SUM(amount),0) n FROM payments WHERE status='paid' AND paid_at LIKE ?",
+                                 (month + "%",))["n"],
+            "revenue_total": one("SELECT COALESCE(SUM(amount),0) n FROM payments WHERE status='paid'")["n"],
+            "payments": query("SELECT p.order_code, p.item_name, p.amount, p.status, p.provider, p.created_at, p.paid_at, "
+                              "w.name workspace, w.id workspace_id FROM payments p LEFT JOIN workspaces w ON w.id=p.workspace_id "
+                              "ORDER BY p.id DESC LIMIT 100"),
+            "workspaces": query("SELECT id, name FROM workspaces ORDER BY id"),
+            "ai_enabled": ai.enabled(), "ai_usage": ai.usage_by_workspace(30),
+            "ai_by_type": ai.usage_by_type(30),
+            "media_caps": {"elevenlabs": media.elevenlabs_enabled(), "veo": media.veo_enabled(), "ffmpeg": bool(media.ffmpeg_path())},
+            "credits_used_30d": one(
+                "SELECT COALESCE(SUM(amount),0) n FROM credit_holds WHERE status='captured' AND closed_at >= ?",
+                ((datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%S"),),
+            )["n"]}
+
+
+@app.put("/api/admin/billing/config")
+def admin_billing_config(request: Request, body: dict):
+    require_admin(request)
+    try:
+        c = billing.save_config(body)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    log("INFO", f"{actor(request)} (quản trị) sửa bảng giá")
+    return c
+
+
+class AdjustIn(BaseModel):
+    workspace_id: int
+    delta: int
+    note: str = ""
+
+
+@app.post("/api/admin/billing/adjust")
+def admin_adjust(request: Request, body: AdjustIn):
+    require_admin(request)
+    if not one("SELECT id FROM workspaces WHERE id=?", (body.workspace_id,)) or not body.delta:
+        raise HTTPException(400, "Workspace hoặc số credit không hợp lệ")
+    if abs(body.delta) > 1_000_000:
+        raise HTTPException(400, "Số credit quá lớn")
+    try:
+        billing.admin_adjust(body.workspace_id, body.delta, (body.note or "").strip()[:200], actor(request))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    log("INFO", f"{actor(request)} (quản trị) {'cộng' if body.delta > 0 else 'trừ'} {abs(body.delta)} credit workspace #{body.workspace_id}")
+    return {"balance": billing.balance(body.workspace_id)}
+
+
+class ManualPayIn(BaseModel):
+    workspace_id: int
+    kind: str
+    id: str
+    note: str = ""
+
+
+@app.post("/api/admin/billing/manual")
+def admin_manual_payment(request: Request, body: ManualPayIn):
+    """Khách chuyển khoản tay: quản trị ghi nhận đơn đã thu tiền -> kích hoạt gói / cộng credit như thanh toán thật."""
+    require_admin(request)
+    _check_enum(body.kind, ["plan", "pack"], "kind")
+    if not one("SELECT id FROM workspaces WHERE id=?", (body.workspace_id,)):
+        raise HTTPException(404, "Không có workspace này")
+    try:
+        p = billing.create_payment(body.workspace_id, user(request)["id"], body.kind, body.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    execute("UPDATE payments SET provider='manual' WHERE order_code=?", (p["order_code"],))
+    billing.fulfill(p["order_code"], p["amount"], provider_ref=f"manual: {(body.note or '').strip()[:100]}",
+                    actor=f"{actor(request)} (chuyển khoản tay)")
+    log("INFO", f"{actor(request)} (quản trị) ghi nhận chuyển khoản tay #{p['order_code']} cho workspace #{body.workspace_id}")
+    return {"order_code": p["order_code"], "balance": billing.balance(body.workspace_id)}
+
+
+@app.post("/api/admin/billing/payos-webhook")
+def admin_payos_webhook(request: Request):
+    """Đăng ký địa chỉ nhận tin báo với PayOS (cần tên miền https công khai)."""
+    require_admin(request)
+    url = f"{mailer.public_url(request)}/api/billing/payos/webhook"
+    if not url.startswith("https://"):
+        raise HTTPException(400, f"PayOS cần địa chỉ https công khai (hiện là {url}). Đặt PUBLIC_URL trong .env.")
+    try:
+        return {"ok": True, "data": payos.confirm_webhook(url)}
+    except Exception as e:
+        raise HTTPException(400, str(e))
+
+
+# ---------- quản trị hệ thống ----------
+
+@app.get("/api/admin/overview")
+def admin_overview(request: Request):
+    require_admin(request)
+    users = query("SELECT u.id, u.email, u.name, u.is_admin, u.status, u.email_verified, u.created_at, u.last_login, "
+                  "(SELECT COUNT(*) FROM workspace_members m WHERE m.user_id=u.id) workspaces FROM users u ORDER BY u.id DESC")
+    wss = query("SELECT w.id, w.name, w.plan, w.created_at, u.email owner_email, "
+                "(SELECT COUNT(*) FROM workspace_members m WHERE m.workspace_id=w.id) members, "
+                "(SELECT COUNT(*) FROM projects p WHERE p.workspace_id=w.id) projects "
+                "FROM workspaces w LEFT JOIN users u ON u.id=w.owner_id ORDER BY w.id DESC")
+    return {"users": users, "workspaces": wss}
+
+
+class AdminUserIn(BaseModel):
+    status: Optional[str] = None
+    is_admin: Optional[bool] = None
+    password: Optional[str] = None
+
+
+@app.patch("/api/admin/users/{uid}")
+def admin_user(request: Request, uid: int, body: AdminUserIn):
+    require_admin(request)
+    u = accounts.get_user(uid)
+    if not u:
+        raise HTTPException(404)
+    if uid == user(request)["id"] and (body.status == "disabled" or body.is_admin is False):
+        raise HTTPException(400, "Không tự khóa / tự bỏ quyền quản trị của chính mình")
+    if body.status is not None:
+        _check_enum(body.status, ["active", "disabled"], "status")
+        execute("UPDATE users SET status=? WHERE id=?", (body.status, uid))
+        if body.status == "disabled":
+            accounts.drop_user_sessions(uid)
+    if body.is_admin is not None:
+        execute("UPDATE users SET is_admin=? WHERE id=?", (1 if body.is_admin else 0, uid))
+    if body.password:
+        _check_pw(body.password)
+        execute("UPDATE users SET password_hash=? WHERE id=?", (auth.hash_password(body.password), uid))
+        accounts.drop_user_sessions(uid)
+    log("INFO", f"{actor(request)} (quản trị) sửa tài khoản #{uid}")
+    return {"ok": True}
 
 
 # =====================================================================
@@ -326,8 +955,8 @@ def _acc_filter(col, brand_id, params):
     """Điều kiện SQL: kênh (account_key) thuộc dự án brand_id."""
     if not brand_id:
         return ""
-    params.append(brand_id + ":%")
-    return f" AND {col} LIKE ?"
+    params.append(brand_id)     # so khớp chính xác phần trước dấu ":" (LIKE coi "_" là ký tự đại diện)
+    return f" AND substr({col}, 1, instr({col}, ':') - 1) = ?"
 
 
 def _scope(request, brand_id, col, params):
@@ -451,20 +1080,25 @@ def _proj_out(b):
 
 @app.get("/api/projects")
 def list_projects(request: Request):
-    require_manager(request)
-    return [_proj_out(b) for b in read_accounts_raw()["brands"]]
+    allowed = auth.allowed_brands(request)
+    return [_proj_out(b) for b in read_accounts_raw()["brands"] if allowed is None or b["id"] in allowed]
 
 
-def _new_brand(name, chans, knowledge=None):
-    """Thêm dự án vào accounts.yaml + tạo file thông tin. Gọi khi đã giữ _proj_lock."""
+def _new_brand(name, chans, knowledge=None, ws=None):
+    """Thêm dự án vào workspace ws + tạo file thông tin. Gọi khi đã giữ _proj_lock."""
+    if not ws:
+        raise HTTPException(400, "Chưa chọn workspace")
     data = read_accounts_raw()
-    if any((b.get("name") or "").strip().lower() == name.lower() for b in data["brands"]):
+    if any(b.get("workspace_id") == ws and (b.get("name") or "").strip().lower() == name.lower() for b in data["brands"]):
         raise HTTPException(400, "Đã có dự án tên này")
+    lim = billing.limit(ws, "projects")
+    if lim and sum(1 for b in data["brands"] if b.get("workspace_id") == ws) >= lim:
+        raise HTTPException(402, f"Gói hiện tại tối đa {lim} dự án. Nâng cấp VIP ở Cài đặt → Gói & credit để thêm.")
     ids = {b["id"] for b in data["brands"]}
     bid, i = slug(name), 2
     while bid in ids:
         bid, i = f"{slug(name)}_{i}", i + 1
-    data["brands"].append({"id": bid, "name": name, "language": "vi",
+    data["brands"].append({"id": bid, "name": name, "language": "vi", "workspace_id": ws,
                            "accounts": {p: ({"handle": h} if h else {}) for p, h in chans.items()}})
     write_accounts_raw(data)
     kf = BASE_DIR / "knowledge" / f"{bid}.md"
@@ -488,7 +1122,7 @@ def create_project(request: Request, body: ProjectIn):
         raise HTTPException(400, "Nhập tên dự án")
     chans = _clean_channels(body.channels)
     with _proj_lock:
-        bid = _new_brand(name, chans)
+        bid = _new_brand(name, chans, ws=auth.current_ws(request))
     log("INFO", f"{actor(request)} thêm dự án {name}")
     return {"id": bid}
 
@@ -575,8 +1209,9 @@ class ImportConfirmIn(BaseModel):
     upload_id: Optional[str] = None      # import bằng .zip: tài nguyên đi kèm
 
 
-def _find_by_name(data, name):
-    return next((x for x in data["brands"] if (x.get("name") or "").strip().lower() == name.strip().lower()), None)
+def _find_by_name(data, name, ws):
+    return next((x for x in data["brands"] if x.get("workspace_id") == ws
+                 and (x.get("name") or "").strip().lower() == name.strip().lower()), None)
 
 
 @app.post("/api/projects/parse")
@@ -592,10 +1227,10 @@ async def parse_project_file(request: Request, file: UploadFile = File(...)):
             raise HTTPException(400, str(e))
         text = z.pop("md_text") or ""
         base = re.sub(r"\.zip$", "", file.filename, flags=re.I)
-        out = _project_preview(text, z["md_name"] or base, z["md_name"] or "")
+        out = _project_preview(text, z["md_name"] or base, z["md_name"] or "", ws=auth.current_ws(request))
         if not out["name"]:
             out["name"] = base.replace("_", " ").replace("-", " ").strip()
-            out["existing"] = _existing_brief(out["name"])
+            out["existing"] = _existing_brief(out["name"], auth.current_ws(request))
         out["zip"] = {"upload_id": uid, **z}
         return out
     raw = await file.read(300_001)
@@ -607,11 +1242,11 @@ async def parse_project_file(request: Request, file: UploadFile = File(...)):
         text = raw.decode("utf-8-sig").replace("\r\n", "\n")
     except UnicodeDecodeError:
         raise HTTPException(400, "File phải lưu dạng UTF-8")
-    return _project_preview(text, file.filename)
+    return _project_preview(text, file.filename, ws=auth.current_ws(request))
 
 
-def _existing_brief(name):
-    b = _find_by_name(read_accounts_raw(), name) if name else None
+def _existing_brief(name, ws):
+    b = _find_by_name(read_accounts_raw(), name, ws) if name else None
     return {"id": b["id"], "name": b.get("name")} if b else None
 
 
@@ -678,11 +1313,11 @@ def check_project_md(request: Request, body: MdCheckIn):
     return {"ok": not iss["errors"], "name": name, "channels": chans, **iss}
 
 
-def _project_preview(text, filename, md_name=None):
+def _project_preview(text, filename, md_name=None, ws=None):
     name, chans = parse_project_md(text, filename) if text else ("", {})
     if name.lower() in ("tên dự án", "ten du an"):
         name = ""
-    b = _find_by_name(read_accounts_raw(), name) if name else None
+    b = _find_by_name(read_accounts_raw(), name, ws) if name else None
     found = dict(chans)
     if b:   # dự án đã có: hiện cả kênh cũ để người import thấy đủ
         for p, c in (b.get("accounts") or {}).items():
@@ -712,9 +1347,11 @@ def import_project(request: Request, body: ImportConfirmIn):
     who = actor(request)
     with _proj_lock:
         data = read_accounts_raw()
-        b = _find_by_name(data, name)
+        ws = auth.current_ws(request)
+        b = _find_by_name(data, name, ws)
         if not b:
-            bid = _new_brand(name, chans, text or None)
+            require_manager(request)
+            bid = _new_brand(name, chans, text or None, ws=ws)
             log("INFO", f"{who} thêm dự án {name} (import file)")
             return {"id": bid, "name": name, "created": True, "files": _install_files(body.upload_id, bid, who)}
         bid = b["id"]
@@ -793,6 +1430,7 @@ def update_project(request: Request, bid: str, body: ProjectIn):
     require_manager(request)
     with _proj_lock:
         data = read_accounts_raw()
+        check_brand(request, bid)
         b = next((x for x in data["brands"] if x["id"] == bid), None)
         if not b:
             raise HTTPException(404, "Không có dự án này")
@@ -800,7 +1438,8 @@ def update_project(request: Request, bid: str, body: ProjectIn):
             name = body.name.strip()[:80]
             if not name:
                 raise HTTPException(400, "Nhập tên dự án")
-            if any(x is not b and (x.get("name") or "").strip().lower() == name.lower() for x in data["brands"]):
+            if any(x is not b and x.get("workspace_id") == b.get("workspace_id")
+                   and (x.get("name") or "").strip().lower() == name.lower() for x in data["brands"]):
                 raise HTTPException(400, "Đã có dự án tên này")
             b["name"] = name
         if body.channels is not None:
@@ -823,6 +1462,7 @@ def update_project(request: Request, bid: str, body: ProjectIn):
 def hide_project(request: Request, bid: str):
     """Ẩn dự án khỏi danh sách. Dữ liệu (việc, bài, số liệu) vẫn giữ; thêm lại dự án cùng tên là hiện lại."""
     require_manager(request)
+    check_brand(request, bid)
     with _proj_lock:
         data = read_accounts_raw()
         b = next((x for x in data["brands"] if x["id"] == bid), None)
@@ -862,6 +1502,7 @@ class KnowledgeIn(BaseModel):
 def save_knowledge(request: Request, brand_id: str, body: KnowledgeIn):
     """Lưu thông tin & quy tắc dự án (file markdown trong knowledge/). Chỉ quản lý; lưu phiên bản cũ để khôi phục."""
     require_manager(request)
+    check_brand(request, brand_id)
     b = get_brand(brand_id)
     if not b:
         raise HTTPException(404, "Không có dự án này")
@@ -958,7 +1599,7 @@ def _workload(names, brand_id=None):
 def list_members(request: Request, brand_id: Optional[str] = None, include_inactive: bool = False):
     if brand_id:
         check_brand(request, brand_id)
-    rows = auth.members(brand_id, active_only=not include_inactive)
+    rows = auth.members(brand_id, active_only=not include_inactive, wid=None if brand_id else auth.current_ws(request))
     wl = _workload([m["name"] for m in rows], brand_id)
     for m in rows:
         m.update(wl[m["name"]])
@@ -982,49 +1623,8 @@ def _member_data(body, request):
 
 
 @app.post("/api/members")
-def create_member(request: Request, body: MemberIn):
-    require_manager(request)
-    name = (body.name or "").strip()
-    if not name:
-        raise HTTPException(400, "Nhập tên")
-    if one("SELECT id FROM members WHERE name=?", (name,)):
-        raise HTTPException(400, "Tên này đã có")
-    data = _member_data(body, request)
-    if data.get("password_hash") and data.get("role", "staff") != "manager" and not auth.login_required():
-        raise HTTPException(400, "Người đầu tiên đặt mật khẩu phải là quản lý (để không bị khóa ngoài)")
-    mid = execute("INSERT INTO members(name, skills, brands, role, password_hash, created_at) VALUES (?,?,?,?,?,?)",
-                  (name, data.get("skills"), data.get("brands", "*"), data.get("role", "staff"),
-                   data.get("password_hash"), now_iso()))
-    log("INFO", f"{actor(request)} thêm thành viên {name}")
-    return one("SELECT id, name, skills, brands, role, active FROM members WHERE id=?", (mid,))
-
-
-@app.patch("/api/members/{mid}")
-def update_member(request: Request, mid: int, body: MemberIn):
-    require_manager(request)
-    m = one("SELECT * FROM members WHERE id=?", (mid,))
-    if not m:
-        raise HTTPException(404)
-    data = _member_data(body, request)
-    data.pop("name", None)
-    if data.get("password_hash") and m["role"] != "manager" and data.get("role") != "manager" \
-            and not auth.login_required():
-        raise HTTPException(400, "Người đầu tiên đặt mật khẩu phải là quản lý (để không bị khóa ngoài)")
-    losing_login = ("password_hash" in data and not data["password_hash"]) or data.get("active") == 0 \
-        or data.get("role") == "staff"
-    if losing_login and m["role"] == "manager" and m["password_hash"]:
-        others_mgr = one("SELECT id FROM members WHERE id!=? AND active=1 AND role='manager' AND password_hash IS NOT NULL "
-                         "AND password_hash!=''", (mid,))
-        others_pw = one("SELECT id FROM members WHERE id!=? AND active=1 AND password_hash IS NOT NULL AND password_hash!=''",
-                        (mid,))
-        if others_pw and not others_mgr:
-            raise HTTPException(400, "Đây là quản lý cuối cùng có mật khẩu. Gỡ mật khẩu của các thành viên khác trước "
-                                     "(hoặc thêm quản lý khác), nếu không sẽ không ai đăng nhập quản lý được.")
-    for k, v in data.items():
-        execute(f"UPDATE members SET {k}=? WHERE id=?", (v, mid))
-    if "password_hash" in data or data.get("active") == 0:
-        execute("DELETE FROM sessions WHERE member_id=?", (mid,))
-    return one("SELECT id, name, skills, brands, role, active FROM members WHERE id=?", (mid,))
+def create_member(request: Request):
+    raise HTTPException(410, "Mời người vào workspace ở Cài đặt → Workspace & thành viên")
 
 
 # =====================================================================
@@ -1199,7 +1799,7 @@ def list_tasks(request: Request, status: Optional[str] = None, campaign_id: Opti
     if due_to:
         sql += " AND t.due_date <= ?"
         params.append(_check_date(due_to, "due_to"))
-    return query(sql + " ORDER BY t.due_date IS NULL, t.due_date, t.priority='high' DESC, t.id", params)
+    return _attach_task_steps(query(sql + " ORDER BY t.due_date IS NULL, t.due_date, t.priority='high' DESC, t.id", params))
 
 
 @app.get("/api/tasks/{tid}")
@@ -1347,7 +1947,7 @@ def list_contents(request: Request, date_from: Optional[str] = None, date_to: Op
             sql += f" AND {col}=?"
             params.append(v)
     sql += _scope(request, brand_id, "x.brand_id", params)
-    return _with_warn(query(sql + " ORDER BY x.planned_at IS NULL, x.planned_at, x.id LIMIT 1000", params))
+    return _attach_content_steps(_with_warn(query(sql + " ORDER BY x.planned_at IS NULL, x.planned_at, x.id LIMIT 1000", params)))
 
 
 @app.get("/api/contents/{xid}")
@@ -1626,7 +2226,7 @@ def record_channel_posts(request: Request, body: ChannelPostsIn):
     src = _check_enum(body.source, ["manual", "browser", "csv"], "source")
     if len(body.posts) > 60:
         raise HTTPException(400, "Tối đa 60 bài mỗi lần")
-    saved = 0
+    saved, rejected = 0, []
     for p in body.posts:
         url = (p.url or "").strip()
         if not re.match(r"https?://", url):
@@ -1639,19 +2239,38 @@ def record_channel_posts(request: Request, body: ChannelPostsIn):
         for m in posts_mod.METRICS:
             if d.get(m) is not None and d[m] < 0:
                 d[m] = None
+        # Chốt chặn số vô lý: thích/bình luận/chia sẻ/lưu không thể lớn hơn lượt xem -> bỏ (thường do đọc nhầm số
+        # của bài khác trên trang, vd Facebook tải sẵn reel kế tiếp).
+        v = d.get("views")
+        if v:
+            for m in ("likes", "comments", "shares", "saves"):
+                if d.get(m) is not None and d[m] > v:
+                    rejected.append(f"{url}: {m}={d[m]:g} > views={v:g}")
+                    d[m] = None
         if posts_mod.upsert(body.account_key, a.brand["id"], a.platform, d, src):
             saved += 1
     if body.followers is not None and body.followers >= 0:
         save_stat(body.account_key, _today(), "followers", body.followers, src)
+    # Ảnh chụp theo ngày cho biểu đồ: tổng lượt xem các bài của kênh (số cộng dồn)
+    tv = one("SELECT SUM(views) v, COUNT(views) n FROM posts WHERE account_key=?", (body.account_key,))
+    if tv and tv["n"]:
+        save_stat(body.account_key, _today(), "views_total", tv["v"] or 0, src)
+    if src == "browser":
+        browser_collect.mark_saved(a.brand["id"], body.account_key)
     log("INFO", f"{actor(request)} ghi số liệu {saved} bài kênh {body.account_key} (nguồn: {src})")
-    return {"ok": True, "saved": saved, "followers": body.followers}
+    if rejected:
+        log("WARN", f"Bỏ số vô lý khi ghi {body.account_key}: " + "; ".join(rejected)[:500])
+    return {"ok": True, "saved": saved, "followers": body.followers,
+            "rejected": rejected and ["Số lớn hơn lượt xem nên đã bỏ (có thể đọc nhầm số của bài khác), kiểm tra lại: "
+                                      + x for x in rejected]}
 
 
 # ---- Claude đọc số liệu bằng trình duyệt ----
 
 def _bc_view(bid):
     st = browser_collect.status(bid)
-    return {"brand_id": bid, "channels": browser_collect.channels(bid), "busy": browser_collect.is_busy(bid), **st}
+    return {"brand_id": bid, "channels": browser_collect.channels(bid), "busy": browser_collect.is_busy(bid),
+**st}
 
 
 @app.get("/api/browser-collect")
@@ -1659,7 +2278,7 @@ def browser_collect_info(request: Request, brand_id: str = ""):
     brands = [b["id"] for b in load_brands() if not brand_id or b["id"] == brand_id]
     allowed = auth.allowed_brands(request)
     brands = [b for b in brands if allowed is None or b in allowed]
-    return {"settings": browser_collect.settings(), "missing": browser_collect.ready(),
+    return {"settings": browser_collect.settings(), "missing": browser_collect.ready(), "busy_detect": browser_collect._pick_lock.locked(),
             "brands": [_bc_view(b) for b in brands]}
 
 
@@ -1667,31 +2286,25 @@ class BrowserCollectSettingsIn(BaseModel):
     enabled: Optional[bool] = None
     start: Optional[int] = None
     end: Optional[int] = None
-    browser: Optional[str] = None
-    profile: Optional[str] = None
-    token: Optional[str] = None
 
 
 @app.put("/api/browser-collect")
 def browser_collect_settings(request: Request, body: BrowserCollectSettingsIn):
     if is_claude(request):
         raise HTTPException(403)
-    # Chọn trình duyệt/hồ sơ/token: ai bấm "Cập nhật số liệu" cũng làm được. Lịch tự động: chỉ quản lý.
-    if body.enabled is not None or body.start is not None or body.end is not None:
-        require_manager(request)
-    if body.token is not None and len(body.token) > 500:
-        raise HTTPException(400, "Mã token không hợp lệ")
+    require_admin(request)
     try:
-        s = browser_collect.save_settings(body.enabled, body.start, body.end, body.browser, body.profile, body.token)
+        s = browser_collect.save_settings(body.enabled, body.start, body.end)
     except ValueError as e:
         raise HTTPException(400, str(e))
     log("INFO", f"{actor(request)} đổi cài đặt Claude đọc số liệu: {'bật' if s['enabled'] else 'tắt'} {s['start']}h-{s['end']}h, "
-                f"trình duyệt {s['browser'] or '(chưa chọn)'} / {s['profile']}")
+                f"trình duyệt {s['device_name'] or s['device_id'] or '(chưa chọn)'}")
     return s
 
 
 class BrowserCollectRunIn(BaseModel):
     brand_id: str = ""
+    history_days: int = 0        # >0: lấy thêm số theo ngày N ngày trước (chậm hơn, làm 1 lần)
 
 
 @app.post("/api/browser-collect/run")
@@ -1707,7 +2320,11 @@ def browser_collect_run(request: Request, body: BrowserCollectRunIn):
     else:
         allowed = auth.allowed_brands(request)
         bids = [b["id"] for b in load_brands() if allowed is None or b["id"] in allowed]
-    added = browser_collect.enqueue(bids, actor(request))
+    hd = max(0, min(365, body.history_days or 0))
+    bids = [b for b in bids if b in accounts.internal_brand_ids()]
+    if not bids:
+        raise HTTPException(403, "Đồng bộ số liệu tự động đang được nâng cấp, sắp mở cho workspace của bạn")
+    added = browser_collect.enqueue(bids, actor(request), hd or None)
     if not added:
         if any(browser_collect.is_busy(b) for b in bids):
             raise HTTPException(409, "Claude đang cập nhật số liệu, đợi lượt này xong")
@@ -1715,11 +2332,26 @@ def browser_collect_run(request: Request, body: BrowserCollectRunIn):
     return {"ok": True, "brands": added}
 
 
-@app.get("/api/browser-collect/browsers")
-def browser_collect_browsers(request: Request):
-    """Trình duyệt trên máy chủ + hồ sơ + đã cài tiện ích Playwright chưa (để chọn trong popup)."""
-    return {"browsers": browser_collect.browsers(), "extension_url": browser_collect.EXT_URL,
-            "settings": browser_collect.settings(), "missing": browser_collect.ready()}
+@app.get("/api/browser-collect/ping")
+def browser_collect_ping(request: Request, n: str = ""):
+    """Chrome mở địa chỉ này khi hub dò xem Chrome nào là của máy chủ (không cần đăng nhập)."""
+    r = browser_collect.ping(n[:40], request.client.host if request.client else "")
+    return HTMLResponse(f"<!doctype html><title>SocialHub</title><p>SOCIALHUB_{r or 'UNKNOWN'}</p>")
+
+
+@app.post("/api/browser-collect/detect")
+def browser_collect_detect(request: Request):
+    """Nhận diện lại Chrome của máy chủ (khi đổi máy/cài lại Chrome). Thường hub tự làm, không cần bấm."""
+    if is_claude(request):
+        raise HTTPException(403)
+    require_admin(request)
+    try:
+        r = browser_collect.detect_local()
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    if r["found"]:
+        log("INFO", f"{actor(request)} nhận diện Chrome máy chủ: {r['found']['name']}")
+    return {"found": r["found"], "settings": browser_collect.settings()}
 
 
 class BrandOnlyIn(BaseModel):
@@ -1775,6 +2407,15 @@ ITEM_TABLE = {"task": "tasks", "content": "contents", "campaign": "campaigns"}
 def list_activity(request: Request, item_type: str, item_id: int):
     if item_type in ITEM_TABLE:
         _get(ITEM_TABLE[item_type], item_id, request, include_deleted=True)
+    elif item_type == "work":
+        _work_get(request, item_id)
+    elif item_type == "request":
+        r = one("SELECT brand_id FROM requests WHERE id=?", (item_id,))
+        if not r:
+            raise HTTPException(404)
+        check_brand(request, r["brand_id"])
+    else:
+        raise HTTPException(400, "item_type không hợp lệ")
     return query("SELECT * FROM activity WHERE item_type=? AND item_id=? ORDER BY id", (item_type, item_id))
 
 
@@ -1969,6 +2610,8 @@ def create_request(request: Request, body: RequestIn):
     if not get_brand(body.brand_id or ""):
         raise HTTPException(400, "Chọn dự án")
     check_brand(request, body.brand_id)
+    if body.brand_id not in accounts.internal_brand_ids():
+        raise HTTPException(403, "Tính năng giao việc cho Claude đang được nâng cấp, sắp mở cho workspace của bạn")
     if parent and one("SELECT id FROM requests WHERE (id=? OR parent_id=?) AND status IN ('pending','processing')",
                       (parent["id"], parent["id"])):
         raise HTTPException(400, "Yêu cầu này đang được xử lý, đợi xong rồi gửi góp ý tiếp")
@@ -2227,7 +2870,7 @@ def run_due_schedules():
         if s["freq"] == "monthly" and now.day != (s["monthday"] or 1):
             continue
         execute("UPDATE schedules SET last_run=? WHERE id=?", (today, s["id"]))
-        if get_brand(s["brand_id"]):
+        if get_brand(s["brand_id"]) and s["brand_id"] in accounts.internal_brand_ids():
             new_request(s["brand_id"], s["text"], s["kind"], f"Lịch tự động: {s['title']}", schedule_id=s["id"])
 
 
@@ -2269,9 +2912,45 @@ def record_stats(request: Request, body: StatsIn):
     return {"ok": True, "account_key": body.account_key, "day": day, "saved": len(body.metrics)}
 
 
+class DailyRowIn(BaseModel):
+    day: str
+    metrics: dict[str, float]
+
+
+class DailyStatsIn(BaseModel):
+    account_key: str
+    rows: list[DailyRowIn]
+    source: str = "browser"
+
+
+@app.post("/api/stats/daily")
+def record_daily_stats(request: Request, body: DailyStatsIn):
+    """Ghi số liệu kênh theo NHIỀU ngày (vd Claude đọc từ TikTok Studio / Meta Business Suite)."""
+    if body.account_key not in all_adapters():
+        raise HTTPException(400, f"Tài khoản không tồn tại: {body.account_key}")
+    check_brand(request, _brand_of(body.account_key))
+    if len(body.rows) > 400:
+        raise HTTPException(400, "Tối đa 400 ngày mỗi lần")
+    src = _check_enum(body.source, ["manual", "browser", "csv"], "source")
+    today, saved, skipped = _today(), 0, []
+    for r in body.rows:
+        day = _parse_day(r.day)
+        if not day or day >= today:
+            skipped.append(r.day)
+            continue
+        for m, v in r.metrics.items():
+            if v is None or v < 0:
+                continue
+            save_stat(body.account_key, day, _norm_metric(m), v, src)
+            saved += 1
+    log("INFO", f"{actor(request)} ghi {saved} số theo ngày cho {body.account_key} ({len(body.rows)} ngày, nguồn: {src})")
+    return {"ok": True, "saved": saved, "skipped_days": skipped[:20]}
+
+
 @app.delete("/api/stats")
 def delete_stat(request: Request, account_key: str, day: str, metric: str):
     require_manager(request)
+    check_brand(request, _brand_of(account_key))
     execute("DELETE FROM stats WHERE account_key=? AND day=? AND metric=?", (account_key, _check_date(day, "day"), metric))
     log("INFO", f"{actor(request)} xóa số liệu {account_key} {day} {metric}")
     return {"ok": True}
@@ -2352,6 +3031,10 @@ def stats(request: Request, days: int = 30, metric: Optional[str] = None, accoun
     if brand_id:
         check_brand(request, brand_id)
     sql += _acc_filter("account_key", brand_id, params)
+    allowed = auth.allowed_brands(request)
+    if allowed is not None and not brand_id and not account_key:     # chỉ số của các dự án được xem
+        sql += f" AND substr(account_key, 1, instr(account_key, ':') - 1) IN ({','.join('?' * len(allowed)) or 'NULL'})"
+        params.extend(sorted(allowed))
     return query(sql + " ORDER BY day", params)
 
 
@@ -2507,7 +3190,7 @@ def agency(request: Request):
             "behind_kpis": sum(1 for c in query(f"SELECT * FROM campaigns WHERE brand_id=? AND {ND} AND status='active'", (bid,))
                                for k in _kpi_progress(c) if k["behind"]),
         })
-    names = [m["name"] for m in auth.members()]
+    names = [m["name"] for m in auth.members(wid=auth.current_ws(request))]
     wl = _workload(names)
     return {"projects": rows, "people": [{"name": n, **wl[n]} for n in names]}
 
@@ -2541,12 +3224,13 @@ def my_work(request: Request, name: Optional[str] = None):
 
 @app.get("/api/logs")
 def logs(request: Request, limit: int = 200):
+    require_admin(request)
     return query("SELECT * FROM logs ORDER BY id DESC LIMIT ?", (limit,))
 
 
 @app.post("/api/jobs/{name}/run")
 def run_job(request: Request, name: str):
-    require_manager(request)
+    require_admin(request)
     if name not in jobs.JOBS:
         raise HTTPException(404)
     return jobs.JOBS[name]()
@@ -2554,13 +3238,13 @@ def run_job(request: Request, name: str):
 
 @app.get("/api/backups")
 def backups(request: Request):
-    require_manager(request)
+    require_admin(request)
     return {"backups": backup.list_backups(), "keep": backup.KEEP, "extra_dir": backup.EXTRA or None}
 
 
 @app.post("/api/backups")
 def backup_now(request: Request):
-    require_manager(request)
+    require_admin(request)
     return backup.run_backup("tay")
 
 
@@ -2570,7 +3254,7 @@ class RestoreIn(BaseModel):
 
 @app.post("/api/backups/restore")
 def backup_restore(request: Request, body: RestoreIn):
-    require_manager(request)
+    require_admin(request)
     try:
         backup.restore(body.name)
     except FileNotFoundError:
@@ -2663,7 +3347,7 @@ class UpdateIn(BaseModel):
 
 @app.get("/api/update")
 def update_status(request: Request, check: bool = False):
-    require_manager(request)
+    require_admin(request)
     st = updater.status()
     if check:
         try:
@@ -2675,7 +3359,7 @@ def update_status(request: Request, check: bool = False):
 
 @app.post("/api/update")
 def update_run(request: Request, body: UpdateIn):
-    require_manager(request)
+    require_admin(request)
     if is_claude(request):
         raise HTTPException(403, "Claude không được cập nhật phần mềm")
     if updater.is_dev_checkout():
@@ -2690,6 +3374,7 @@ def update_run(request: Request, body: UpdateIn):
 
 @app.get("/api/health")
 def health(request: Request):
+    require_admin(request)
     last_ok = one("SELECT updated_at FROM requests WHERE status='done' ORDER BY id DESC LIMIT 1")
     last_err = one("SELECT updated_at, result FROM requests WHERE status='error' ORDER BY id DESC LIMIT 1")
     b = backup.list_backups()
@@ -2710,6 +3395,7 @@ def health(request: Request):
 
 @app.get("/api/claude/usage")
 def claude_usage(request: Request, days: int = 30):
+    require_admin(request)
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     p = [since]
     sc = _scope(request, None, "brand_id", p)
@@ -2729,17 +3415,1602 @@ def claude_usage(request: Request, days: int = 30):
 
 @app.get("/api/settings/token")
 def settings_token(request: Request):
-    require_manager(request)
+    require_admin(request)
     return {"token": auth.api_token(), "url": f"http://127.0.0.1:{PORT}",
             "public_url": str(request.base_url).rstrip("/")}
 
 
 @app.post("/api/settings/token/rotate")
 def rotate_token(request: Request):
-    require_manager(request)
+    require_admin(request)
     kv_set("api_token", None)
     execute("DELETE FROM kv WHERE key='api_token'")
     return {"token": auth.api_token()}
+
+
+# ================================================================ AI (Claude API): phỏng vấn, đọc kênh, phân tích + lịch
+from typing import Any  # noqa: E402
+
+_IMG_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+
+
+def _ai_err(e):
+    raise HTTPException(400, str(e))
+
+
+def _iv_get(request, iid):
+    iv = one("SELECT * FROM interviews WHERE id=?", (iid,))
+    if not iv or iv["workspace_id"] != auth.current_ws(request) or iv["user_id"] != _uid(request):
+        raise HTTPException(404, "Không có phiên phỏng vấn này")
+    return iv
+
+
+def _iv_out(iv):
+    if not iv:
+        return None
+    qa = json.loads(iv["qa"] or "[]")
+    return {"id": iv["id"], "status": iv["status"], "current": json.loads(iv["current"]) if iv["current"] else None,
+            "answered": [{"question": x["q"]["question"], "answer": ai._answer_text(x["q"], x.get("a"))} for x in qa],
+            "count": len(qa), "max": ai.MAX_QUESTIONS, "website": json.loads(iv["website"]) if iv["website"] else None,
+            "profile": json.loads(iv["profile"]) if iv["profile"] else None, "brand_id": iv["brand_id"]}
+
+
+def _iv_save(iid, **f):
+    f["updated_at"] = now_iso()
+    execute(f"UPDATE interviews SET {', '.join(k + '=?' for k in f)} WHERE id=?", (*f.values(), iid))
+    return one("SELECT * FROM interviews WHERE id=?", (iid,))
+
+
+def _iv_dir(iid):
+    return DATA_DIR / "uploads" / f"iv{int(iid)}"
+
+
+def _iv_images(iv):
+    import base64
+    out = []
+    for x in json.loads(iv["qa"] or "[]"):
+        a = x.get("a")
+        if isinstance(a, dict) and a.get("file"):
+            p = _iv_dir(iv["id"]) / a["file"]
+            mt = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}.get(p.suffix)
+            if p.exists() and mt:
+                out.append((mt, base64.standard_b64encode(p.read_bytes()).decode()))
+    return out[-2:]
+
+
+def _iv_next(request, iv, finish=False):
+    """Hỏi AI câu tiếp theo (hoặc hồ sơ cuối cùng)."""
+    try:
+        r = ai.run(iv["workspace_id"], iv["user_id"], "interview", ai.INTERVIEW_SYSTEM,
+                   ai.interview_content(iv, finish=finish, images=_iv_images(iv)), ai.INTERVIEW_SCHEMA, effort="low",
+                   max_tokens=8000)
+    except ai.AIError as e:
+        _ai_err(e)
+    if r.get("done") or not (r.get("question") or "").strip():
+        p = r.get("profile") or {}
+        prof = {"name": (p.get("name") or "").strip()[:80], "profile_md": p.get("profile_md") or "",
+                "channels": [{"platform": c["platform"], "handle": (c.get("handle") or "").strip()[:200]}
+                             for c in p.get("channels") or [] if c.get("platform") in EDITABLE_PLATFORMS]}
+        if not prof["name"]:
+            prof["name"] = next((str(x.get("a")) for x in json.loads(iv["qa"]) if x["q"].get("key") == "name"), "")[:80]
+        if not prof["profile_md"].strip():
+            if finish:
+                raise HTTPException(400, "AI chưa lập được hồ sơ, bấm Kết thúc lần nữa.")
+            return _iv_next(request, iv, finish=True)
+        return _iv_save(iv["id"], status="review", current=None, profile=json.dumps(prof, ensure_ascii=False))
+    q = ai.clean_question(r)
+    return _iv_save(iv["id"], status="draft", current=json.dumps(q, ensure_ascii=False), profile=None)
+
+
+@app.get("/api/interview")
+def interview_current(request: Request):
+    ai.ensure_schema()
+    iv = one("SELECT * FROM interviews WHERE workspace_id=? AND user_id=? AND status IN ('draft','review') "
+             "ORDER BY id DESC LIMIT 1", (auth.current_ws(request), _uid(request)))
+    return {"enabled": ai.enabled(), "interview": _iv_out(iv)}
+
+
+@app.post("/api/interview")
+def interview_start(request: Request):
+    require_manager(request)
+    ai.ensure_schema()
+    ws, uid = auth.current_ws(request), _uid(request)
+    if not ai.enabled():
+        raise HTTPException(400, "Máy chủ chưa bật Claude API (thiếu ANTHROPIC_API_KEY). Dùng tạm cách thêm dự án thủ công.")
+    lim = billing.limit(ws, "projects")
+    if lim and sum(1 for b in read_accounts_raw()["brands"] if b.get("workspace_id") == ws) >= lim:
+        raise HTTPException(402, f"Gói hiện tại tối đa {lim} dự án. Nâng cấp VIP ở Cài đặt → Gói & credit để thêm.")
+    execute("UPDATE interviews SET status='cancelled', updated_at=? WHERE workspace_id=? AND user_id=? "
+            "AND status IN ('draft','review')", (now_iso(), ws, uid))
+    iid = execute("INSERT INTO interviews(workspace_id, user_id, status, qa, current, created_at, updated_at) "
+                  "VALUES (?,?,?,?,?,?,?)", (ws, uid, "draft", "[]", json.dumps(ai.FIRST_QUESTION, ensure_ascii=False),
+                                             now_iso(), now_iso()))
+    return _iv_out(one("SELECT * FROM interviews WHERE id=?", (iid,)))
+
+
+class IvAnswerIn(BaseModel):
+    answer: Any = None
+    skip: bool = False
+
+
+def _check_answer(q, a, skip):
+    if skip or a in (None, "", []):
+        if not q.get("allow_skip"):
+            raise HTTPException(400, "Câu này cần trả lời")
+        return None
+    t = q["type"]
+    if t == "multi":
+        if not isinstance(a, list) or not all(isinstance(x, str) for x in a):
+            raise HTTPException(400, "Chọn ít nhất 1 ý")
+        return [x.strip()[:300] for x in a if x.strip()][:15] or None
+    if t == "image":
+        if not (isinstance(a, dict) and isinstance(a.get("file"), str) and re.fullmatch(r"[a-f0-9]{16}\.(png|jpg|webp)", a["file"])):
+            raise HTTPException(400, "Tải ảnh lên trước")
+        return {"file": a["file"]}
+    if not isinstance(a, str):
+        raise HTTPException(400, "Câu trả lời không hợp lệ")
+    a = a.strip()[:3000]
+    if t == "url" and q.get("key") == "website" and a:
+        if not re.match(r"^https?://", a, re.I):
+            a = "https://" + a
+        if not re.match(r"^https?://[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?(/\S*)?$", a, re.I):
+            raise HTTPException(400, "Link website không hợp lệ (vd https://tenmien.vn)")
+    return a or None
+
+
+@app.post("/api/interview/{iid}/answer")
+def interview_answer(request: Request, iid: int, body: IvAnswerIn):
+    require_manager(request)
+    iv = _iv_get(request, iid)
+    if iv["status"] != "draft" or not iv["current"]:
+        raise HTTPException(400, "Phiên phỏng vấn đã xong")
+    q = json.loads(iv["current"])
+    a = _check_answer(q, body.answer, body.skip)
+    qa = json.loads(iv["qa"]) + [{"q": q, "a": a}]
+    fields = {"qa": json.dumps(qa, ensure_ascii=False)}
+    if q.get("key") == "website" and a:
+        try:
+            web = ai.run(iv["workspace_id"], iv["user_id"], "website", ai.WEBSITE_SYSTEM,
+                         [{"type": "text", "text": f"Website: {a}"}], ai.WEBSITE_SCHEMA, effort="low", web=True, max_tokens=8000)
+            fields["website"] = json.dumps(web, ensure_ascii=False) if web.get("found") else None
+        except ai.AIError as e:
+            if "hết" in str(e) or "ANTHROPIC" in str(e):
+                _ai_err(e)
+    if q.get("key") == "name":                                   # câu 2 cố định: website (không tốn lượt AI)
+        return _iv_out(_iv_save(iid, current=json.dumps(ai.WEBSITE_QUESTION, ensure_ascii=False), **fields))
+    iv = _iv_save(iid, **fields)
+    return _iv_out(_iv_next(request, iv, finish=len(qa) >= ai.MAX_QUESTIONS))
+
+
+@app.post("/api/interview/{iid}/back")
+def interview_back(request: Request, iid: int):
+    require_manager(request)
+    iv = _iv_get(request, iid)
+    qa = json.loads(iv["qa"])
+    if not qa:
+        raise HTTPException(400, "Đang ở câu đầu tiên")
+    last = qa.pop()
+    f = {"qa": json.dumps(qa, ensure_ascii=False), "current": json.dumps(last["q"], ensure_ascii=False),
+         "status": "draft", "profile": None}
+    if last["q"].get("key") == "website":
+        f["website"] = None
+    return _iv_out(_iv_save(iid, **f))
+
+
+@app.post("/api/interview/{iid}/finish")
+def interview_finish(request: Request, iid: int):
+    require_manager(request)
+    iv = _iv_get(request, iid)
+    if iv["status"] != "draft" or len(json.loads(iv["qa"])) < 2:
+        raise HTTPException(400, "Trả lời thêm vài câu rồi hãy kết thúc")
+    return _iv_out(_iv_next(request, iv, finish=True))
+
+
+@app.post("/api/interview/{iid}/upload")
+async def interview_upload(request: Request, iid: int, file: UploadFile = File(...)):
+    require_manager(request)
+    iv = _iv_get(request, iid)
+    ext = _IMG_TYPES.get((file.content_type or "").lower())
+    if not ext:
+        raise HTTPException(400, "Chỉ nhận ảnh PNG, JPG hoặc WEBP")
+    data = await file.read(5 * 1024 * 1024 + 1)
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(400, "Ảnh tối đa 5MB")
+    sig = {".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".webp": b"RIFF"}[ext]
+    if not data.startswith(sig):
+        raise HTTPException(400, "File không phải ảnh hợp lệ")
+    import secrets as _sec
+    name = _sec.token_hex(8) + ext
+    d = _iv_dir(iv["id"])
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_bytes(data)
+    return {"file": name}
+
+
+@app.get("/api/interview/{iid}/file/{name}")
+def interview_file(request: Request, iid: int, name: str):
+    _iv_get(request, iid)
+    if not re.fullmatch(r"[a-f0-9]{16}\.(png|jpg|webp)", name):
+        raise HTTPException(404, "Không có file")
+    p = _iv_dir(iid) / name
+    if not p.exists():
+        raise HTTPException(404, "Không có file")
+    return FileResponse(p)
+
+
+class IvConfirmIn(BaseModel):
+    name: str
+    knowledge: str
+    channels: list[ChannelIn] = []
+
+
+@app.post("/api/interview/{iid}/confirm")
+def interview_confirm(request: Request, iid: int, body: IvConfirmIn):
+    require_manager(request)
+    iv = _iv_get(request, iid)
+    if iv["status"] != "review":
+        raise HTTPException(400, "Chưa có hồ sơ để lưu")
+    name = (body.name or "").strip()[:80]
+    if not name:
+        raise HTTPException(400, "Nhập tên dự án")
+    knowledge = (body.knowledge or "").strip()[:200000]
+    if not knowledge:
+        raise HTTPException(400, "Hồ sơ trống")
+    chans = _clean_channels(body.channels)
+    with _proj_lock:
+        bid = _new_brand(name, chans, knowledge + "\n", ws=iv["workspace_id"])
+    _iv_save(iid, status="done", brand_id=bid)
+    log("INFO", f"{actor(request)} tạo dự án {name} bằng phỏng vấn AI")
+    return {"id": bid, "name": name}
+
+
+@app.post("/api/interview/{iid}/cancel")
+def interview_cancel(request: Request, iid: int):
+    _iv_get(request, iid)
+    _iv_save(iid, status="cancelled")
+    return {"ok": True}
+
+
+# ---------- đọc kênh công khai + phân tích & lịch gợi ý ----------
+
+def _raw_brand(bid):
+    b = next((x for x in read_accounts_raw()["brands"] if x["id"] == bid), None)
+    if not b:
+        raise HTTPException(404, "Không có dự án này")
+    return b
+
+
+def _ai_brand(request, bid):
+    require_manager(request)
+    check_brand(request, bid)
+    ai.ensure_schema()
+    b = _raw_brand(bid)
+    if not ai.enabled():
+        raise HTTPException(400, "Máy chủ chưa bật Claude API (thiếu ANTHROPIC_API_KEY).")
+    return b, accounts.project_workspace(bid) or auth.current_ws(request)
+
+
+@app.get("/api/brands/{bid}/ai")
+def brand_ai(request: Request, bid: str):
+    check_brand(request, bid)
+    ai.ensure_schema()
+    ws = accounts.project_workspace(bid) or auth.current_ws(request)
+    return {"enabled": ai.enabled(), "used_today": ai.used_today(ws), "limit": billing.limit(ws, "ai_daily"),
+            "channels": ai.latest_report(bid, "channels"), "plan": ai.latest_report(bid, "plan")}
+
+
+def _bg(fn, rid):
+    def go():
+        try:
+            fn()
+        except ai.AIError as e:
+            ai.finish_report(rid, error=str(e))
+        except Exception as e:  # noqa: BLE001
+            log("ERROR", f"AI report {rid}: {e!r}")
+            ai.finish_report(rid, error="Lỗi không mong muốn, thử lại sau.")
+    threading.Thread(target=go, daemon=True).start()
+
+
+@app.post("/api/brands/{bid}/ai/channels")
+def brand_ai_channels(request: Request, bid: str):
+    b, ws = _ai_brand(request, bid)
+    chans = [{"platform": p, "url": ai.channel_url(p, (c or {}).get("handle"))} for p, c in (b.get("accounts") or {}).items()
+             if p in EDITABLE_PLATFORMS and (c or {}).get("handle")]
+    if not chans:
+        raise HTTPException(400, "Dự án chưa có link kênh. Thêm link ở Cài đặt → Dự án & kênh.")
+    try:
+        ai.check_quota(ws)
+        rid = ai.start_report(ws, bid, "channels", actor(request))
+    except ai.AIError as e:
+        _ai_err(e)
+    uid = user(request).get("id")
+
+    def work():
+        text = "Đọc số liệu công khai các kênh sau (dự án: " + (b.get("name") or bid) + "):\n" + \
+               "\n".join(f"- {c['platform']}: {c['url']}" for c in chans)
+        r = ai.run(ws, uid, "channels", ai.CHANNELS_SYSTEM, [{"type": "text", "text": text}], ai.CHANNELS_SCHEMA,
+                   effort="medium", web=True)
+        day = ai._vn_today()
+        for c in r.get("channels") or []:
+            if not c.get("found") or c.get("platform") not in b.get("accounts", {}):
+                continue
+            key = f"{bid}:{c['platform']}"
+            for m, k in (("followers", "followers"), ("media_count", "posts_count")):
+                if isinstance(c.get(k), int) and c[k] >= 0:
+                    save_stat(key, day, m, c[k], "public")
+        ai.finish_report(rid, r)
+    _bg(work, rid)
+    return {"id": rid, "status": "running"}
+
+
+class PlanIn(BaseModel):
+    weeks: int = 2
+    note: str = ""
+
+
+def _plan_context(bid, b, weeks, note):
+    br = get_brand(bid) or {}
+    since = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
+    stats_lines = []
+    for p in b.get("accounts") or {}:
+        key = f"{bid}:{p}"
+        rows = query("SELECT day, metric, value FROM stats WHERE account_key=? AND day>=? ORDER BY day", (key, since))
+        if not rows:
+            stats_lines.append(f"- {p}: chưa có số liệu")
+            continue
+        last, total = {}, {}
+        for r in rows:
+            if r["metric"] in CUMULATIVE:
+                last[r["metric"]] = r["value"]
+            else:
+                total[r["metric"]] = total.get(r["metric"], 0) + (r["value"] or 0)
+        stats_lines.append(f"- {p}: mới nhất {json.dumps(last, ensure_ascii=False)}; cộng 30 ngày {json.dumps(total, ensure_ascii=False)}")
+    posted = query("SELECT published_at, platform, format, title, views, reach, likes, comments, shares, saves FROM posts "
+                   "WHERE brand_id=? ORDER BY published_at DESC LIMIT 25", (bid,))
+    planned = query("SELECT title, planned_at, account_key, status FROM contents WHERE brand_id=? AND deleted_at IS NULL "
+                    "AND planned_at >= ? AND status NOT IN ('cancelled') ORDER BY planned_at LIMIT 80", (bid, _today()))
+    ch_rep = ai.latest_report(bid, "channels")
+    facts = [f"- {f['label']}: {f['value']}" for f in _facts(bid, active_only=True)]
+    parts = [f"Hôm nay: {ai._vn_today()}. Lập lịch cho {weeks} tuần, bắt đầu từ ngày mai.",
+             f"Kênh dự án đang có: {', '.join(b.get('accounts') or {}) or '(chưa có)'}",
+             "", "# Hồ sơ thương hiệu", (br.get("knowledge") or "(chưa có)")[:60000],
+             "", "# Thông tin đã chốt (chỉ dùng số liệu ở đây)", "\n".join(facts) or "(không có)",
+             "", "# Số liệu kênh 30 ngày (tool đang lưu)", "\n".join(stats_lines) or "(không có)"]
+    if ch_rep and ch_rep["status"] == "done":
+        parts += ["", f"# Số liệu công khai đọc ngày {ch_rep['created_at'][:10]}", json.dumps(ch_rep["data"], ensure_ascii=False)]
+    if posted:
+        parts += ["", "# Bài đã đăng gần đây (+ số liệu)", "\n".join(
+            f"- {x['published_at'] or ''} {x['platform'] or ''} [{x['format'] or ''}] {(x['title'] or '')[:80]} | " +
+            ", ".join(f"{m}={int(x[m])}" for m in ('views', 'reach', 'likes', 'comments', 'shares', 'saves') if x[m] is not None)
+            for x in posted)]
+    parts += ["", "# Lịch đã có (đừng trùng)", "\n".join(f"- {x['planned_at']} {x['account_key'] or ''} {x['title']} ({x['status']})"
+                                                        for x in planned) or "(trống)"]
+    lr_block = learning.prompt_block(bid)
+    if lr_block:
+        parts += ["", lr_block]
+    gd_block = gdrive.context_block(bid)
+    if gd_block:
+        parts += ["", gd_block]
+    if note.strip():
+        parts += ["", "# Yêu cầu thêm của người dùng", note.strip()[:2000]]
+    return "\n".join(parts)
+
+
+@app.post("/api/brands/{bid}/ai/plan")
+def brand_ai_plan(request: Request, bid: str, body: PlanIn):
+    b, ws = _ai_brand(request, bid)
+    weeks = max(1, min(4, int(body.weeks or 2)))
+    if not b.get("accounts"):
+        raise HTTPException(400, "Dự án chưa có kênh nào.")
+    try:
+        ai.check_quota(ws)
+        rid = ai.start_report(ws, bid, "plan", actor(request))
+    except ai.AIError as e:
+        _ai_err(e)
+    uid = user(request).get("id")
+    text = _plan_context(bid, b, weeks, body.note or "")
+
+    def work():
+        r = ai.run(ws, uid, "plan", ai.PLAN_SYSTEM, [{"type": "text", "text": text}], ai.PLAN_SCHEMA, effort="high",
+                   max_tokens=32000)
+        r["items"] = ai.clean_plan_items(r.get("items"), list(b.get("accounts") or {}))
+        r["weeks"] = weeks
+        ai.finish_report(rid, r)
+    _bg(work, rid)
+    return {"id": rid, "status": "running"}
+
+
+class PlanAcceptIn(BaseModel):
+    indexes: list[int]
+
+
+@app.post("/api/brands/{bid}/ai/plan/{rid}/accept")
+def brand_ai_plan_accept(request: Request, bid: str, rid: int, body: PlanAcceptIn):
+    require_manager(request)
+    check_brand(request, bid)
+    r = one("SELECT * FROM ai_reports WHERE id=? AND brand_id=? AND kind='plan' AND status='done'", (rid, bid))
+    if not r:
+        raise HTTPException(404, "Không có bản kế hoạch này")
+    data = json.loads(r["data"])
+    items = data.get("items") or []
+    accepted = set(data.get("accepted") or [])
+    accs = _raw_brand(bid).get("accounts") or {}
+    made = []
+    for i in sorted(set(body.indexes)):
+        if i < 0 or i >= len(items) or i in accepted:
+            continue
+        it = items[i]
+        brief = it["brief"] + (f"\n\nGợi ý mở đầu caption: {it['caption_idea']}" if it.get("caption_idea") else "") + \
+            (f"\nMục tiêu: {it['goal']}" if it.get("goal") else "")
+        xid = execute(
+            "INSERT INTO contents(title, brief, brand_id, account_key, planned_at, status, format, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (it["title"], brief, bid, f"{bid}:{it['platform']}" if it["platform"] in accs else None,
+             f"{it['date']}T{it['time']}", "idea", it.get("format") if it.get("format") in posts_mod.FORMATS else None, now_iso(), now_iso()))
+        record("content", xid, bid, actor(request), "create", it["title"] + " (từ lịch AI gợi ý)")
+        accepted.add(i)
+        made.append(xid)
+    data["accepted"] = sorted(accepted)
+    execute("UPDATE ai_reports SET data=?, updated_at=? WHERE id=?", (json.dumps(data, ensure_ascii=False), now_iso(), rid))
+    return {"created": len(made), "ids": made}
+
+
+
+# ---------- giao việc viết cho AI: kịch bản / carousel / caption -> duyệt / làm lại / chốt ----------
+WORK_STATUS_VI = {"running": "AI đang viết", "review": "Chờ duyệt", "approved": "Đã chốt", "error": "Lỗi"}
+_FMT_KIND = {"video_ngan": "video", "video": "video", "live": "video", "story": "video", "carousel": "carousel", "anh": "carousel"}
+
+
+def _work_get(request, wid_):
+    w = one("SELECT * FROM ai_works WHERE id=?", (wid_,))
+    if not w:
+        raise HTTPException(404, "Không có việc này")
+    check_brand(request, w["brand_id"])
+    return w
+
+
+def _work_out(w, full=True):
+    vs = json.loads(w["versions"] or "[]")
+    o = {k: w[k] for k in ("id", "brand_id", "content_id", "kind", "length", "title", "request", "status", "approved_version",
+                           "approved_by", "approved_at", "error", "created_by", "created_at", "updated_at")}
+    o["kind_name"] = ai.WORK_KINDS.get(w["kind"], w["kind"])
+    o["status_name"] = WORK_STATUS_VI.get(w["status"], w["status"])
+    o["version_count"] = len(vs)
+    o["redo_left"] = max(0, ai.MAX_VERSIONS - len(vs))
+    if full:
+        o["versions"] = vs
+    else:
+        cur = vs[-1]["data"] if vs and vs[-1].get("data") else {}
+        o["preview"] = (cur.get("hook") or cur.get("caption") or "")[:160]
+    return o
+
+
+def _work_context(w, vs, feedback):
+    br = get_brand(w["brand_id"]) or {}
+    facts = [f"- {f['label']}: {f['value']}" for f in _facts(w["brand_id"], active_only=True)]
+    blocks = [{"type": "text", "cache_control": {"type": "ephemeral"},
+               "text": "\n".join(["# Hồ sơ thương hiệu", (br.get("knowledge") or "(chưa có)")[:60000], "",
+                                  "# Thông tin đã chốt (chỉ dùng số liệu ở đây)", "\n".join(facts) or "(không có)"]
+                                 + (["", gdrive.context_block(w["brand_id"])] if gdrive.context_block(w["brand_id"]) else []))}]
+    L = [f"Hôm nay: {ai._vn_today()}.", f"Loại việc: {w['kind']} ({ai.WORK_KINDS.get(w['kind'])}). Độ dài: {ai.WORK_LENGTHS.get(w['length'], 'vừa')}."]
+    if w["content_id"]:
+        c = one("SELECT * FROM contents WHERE id=?", (w["content_id"],))
+        if c:
+            L += ["", "# Bài trong lịch", f"Tiêu đề: {c['title']}", f"Kênh: {(c['account_key'] or '').split(':')[-1] or 'chưa chọn'}",
+                  f"Định dạng: {c['format'] or 'chưa chọn'}", f"Ngày đăng: {c['planned_at'] or 'chưa có'}", f"Brief: {c['brief'] or ''}"]
+    L += ["", "# Yêu cầu", w["request"] or w["title"]]
+    ok_caps = query("SELECT versions, approved_version FROM ai_works WHERE brand_id=? AND status='approved' AND id<>? "
+                    "ORDER BY approved_at DESC LIMIT 3", (w["brand_id"], w["id"]))
+    ex = []
+    for r in ok_caps:
+        v = next((x for x in json.loads(r["versions"]) if x["n"] == r["approved_version"]), None)
+        if v and v.get("data", {}).get("caption"):
+            ex.append("- " + v["data"]["caption"][:600].replace("\n", " "))
+    if ex:
+        L += ["", "# Caption đã được chốt trước đây (tham khảo giọng văn, không lặp ý)"] + ex
+    lr_block = learning.prompt_block(w["brand_id"])
+    if lr_block:
+        L += ["", lr_block]
+    if vs:
+        last = vs[-1]
+        L += ["", f"# Bản trước (bản {last['n']})", json.dumps(last.get("data") or {}, ensure_ascii=False),
+              "", "# Góp ý của người dùng cho bản trước — viết lại theo góp ý", feedback or "(viết phương án khác)"]
+    blocks.append({"type": "text", "text": "\n".join(L)})
+    return blocks
+
+
+def _work_generate(w, feedback, who, uid):
+    vs = json.loads(w["versions"] or "[]")
+    ws = w["workspace_id"]
+    content = _work_context(w, vs, feedback)
+
+    def go():
+        try:
+            d = ai.run(ws, uid, "work_" + w["kind"], ai.WORK_SYSTEM, content, ai.WORK_SCHEMA, effort="medium")
+            cur = json.loads(one("SELECT versions FROM ai_works WHERE id=?", (w["id"],))["versions"])
+            cur.append({"n": len(cur) + 1, "data": ai.clean_work(d, w["kind"]), "feedback": feedback or "",
+                        "created_at": now_iso(), "created_by": who})
+            execute("UPDATE ai_works SET status='review', versions=?, error=NULL, updated_at=? WHERE id=?",
+                    (json.dumps(cur, ensure_ascii=False), now_iso(), w["id"]))
+            record("work", w["id"], w["brand_id"], "AI", "comment", f"AI viết xong bản {len(cur)}")
+        except ai.AIError as e:
+            execute("UPDATE ai_works SET status=?, error=?, updated_at=? WHERE id=?",
+                    ("review" if vs else "error", str(e), now_iso(), w["id"]))
+        except Exception as e:  # noqa: BLE001
+            log("ERROR", f"AI work {w['id']}: {e!r}")
+            execute("UPDATE ai_works SET status=?, error=?, updated_at=? WHERE id=?",
+                    ("review" if vs else "error", "Lỗi không mong muốn, thử lại sau.", now_iso(), w["id"]))
+    threading.Thread(target=go, daemon=True).start()
+
+
+class WorkIn(BaseModel):
+    brand_id: Optional[str] = None
+    content_id: Optional[int] = None
+    kind: Optional[str] = None
+    length: str = "medium"
+    request: str = ""
+
+
+@app.post("/api/works")
+def create_work(request: Request, body: WorkIn):
+    require_manager(request)
+    ai.ensure_schema()
+    c = None
+    if body.content_id:
+        c = _get("contents", body.content_id, request)
+        bid = c["brand_id"]
+    else:
+        bid = body.brand_id
+    if not bid:
+        raise HTTPException(400, "Chọn dự án")
+    check_brand(request, bid)
+    _raw_brand(bid)
+    if not ai.enabled():
+        raise HTTPException(400, "Máy chủ chưa bật Claude API (thiếu ANTHROPIC_API_KEY).")
+    kind = body.kind or (_FMT_KIND.get(c["format"], "caption") if c else "caption")
+    if kind not in ai.WORK_KINDS:
+        raise HTTPException(400, f"Loại việc chỉ nhận: {', '.join(ai.WORK_KINDS)}")
+    length = body.length if body.length in ai.WORK_LENGTHS else "medium"
+    req = (body.request or "").strip()[:4000]
+    if not req and not c:
+        raise HTTPException(400, "Ghi yêu cầu (vd: video giới thiệu món mới, vui vẻ)")
+    title = (c["title"] if c else req.split("\n")[0])[:120]
+    ws = accounts.project_workspace(bid) or auth.current_ws(request)
+    try:
+        ai.check_quota(ws)
+    except ai.AIError as e:
+        _ai_err(e)
+    wid_ = execute("INSERT INTO ai_works(workspace_id, brand_id, content_id, kind, length, title, request, status, created_by, "
+                   "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                   (ws, bid, c["id"] if c else None, kind, length, title, req, "running", actor(request), now_iso(), now_iso()))
+    record("work", wid_, bid, actor(request), "create", title)
+    if c:
+        record("content", c["id"], bid, actor(request), "comment", f"Giao AI viết ({ai.WORK_KINDS[kind]}) — việc AI #{wid_}")
+    _work_generate(one("SELECT * FROM ai_works WHERE id=?", (wid_,)), "", "AI", user(request).get("id"))
+    return _work_out(one("SELECT * FROM ai_works WHERE id=?", (wid_,)))
+
+
+@app.get("/api/works")
+def list_works(request: Request, brand_id: Optional[str] = None, content_id: Optional[int] = None, status: Optional[str] = None):
+    ai.ensure_schema()
+    params = []
+    sql = "SELECT * FROM ai_works WHERE 1=1" + _scope(request, brand_id, "brand_id", params)
+    if content_id:
+        sql += " AND content_id=?"
+        params.append(content_id)
+    if status:
+        sql += " AND status=?"
+        params.append(status)
+    return [_work_out(w, full=False) for w in query(sql + " ORDER BY id DESC LIMIT 200", params)]
+
+
+@app.get("/api/works/{wid_}")
+def get_work(request: Request, wid_: int):
+    return _work_out(_work_get(request, wid_))
+
+
+class RedoIn(BaseModel):
+    feedback: str = ""
+
+
+@app.post("/api/works/{wid_}/redo")
+def redo_work(request: Request, wid_: int, body: RedoIn):
+    require_manager(request)
+    w = _work_get(request, wid_)
+    if w["status"] == "running":
+        raise HTTPException(400, "AI đang viết, chờ xong đã")
+    if w["status"] == "approved":
+        raise HTTPException(400, "Việc đã chốt. Bỏ chốt trước nếu muốn làm lại.")
+    vs = json.loads(w["versions"] or "[]")
+    if len(vs) >= ai.MAX_VERSIONS:
+        raise HTTPException(400, f"Đã làm lại tối đa {ai.MAX_VERSIONS} bản. Tạo việc mới nếu cần.")
+    fb = (body.feedback or "").strip()[:3000]
+    try:
+        ai.check_quota(w["workspace_id"])
+    except ai.AIError as e:
+        _ai_err(e)
+    execute("UPDATE ai_works SET status='running', error=NULL, updated_at=? WHERE id=?", (now_iso(), wid_))
+    record("work", wid_, w["brand_id"], actor(request), "comment", "Yêu cầu làm lại" + (f": {fb}" if fb else ""))
+    _work_generate(one("SELECT * FROM ai_works WHERE id=?", (wid_,)), fb, actor(request), user(request).get("id"))
+    return _work_out(one("SELECT * FROM ai_works WHERE id=?", (wid_,)))
+
+
+class ApproveIn(BaseModel):
+    version: Optional[int] = None
+    data: Optional[dict] = None          # người dùng sửa tay trước khi chốt (caption, hashtags, comments...)
+
+
+@app.post("/api/works/{wid_}/approve")
+def approve_work(request: Request, wid_: int, body: ApproveIn):
+    require_manager(request)
+    w = _work_get(request, wid_)
+    if w["status"] != "review":
+        raise HTTPException(400, "Chỉ chốt được việc đang chờ duyệt")
+    vs = json.loads(w["versions"])
+    n = body.version or len(vs)
+    v = next((x for x in vs if x["n"] == n), None)
+    if not v:
+        raise HTTPException(400, "Không có bản này")
+    if body.data:
+        v["data"] = ai.clean_work({**v["data"], **body.data}, w["kind"])
+        v["edited_by"] = actor(request)
+    who = actor(request)
+    execute("UPDATE ai_works SET status='approved', versions=?, approved_version=?, approved_by=?, approved_at=?, updated_at=? "
+            "WHERE id=?", (json.dumps(vs, ensure_ascii=False), n, who, now_iso(), now_iso(), wid_))
+    record("work", wid_, w["brand_id"], who, "comment", f"Đã chốt bản {n}")
+    if w["content_id"]:
+        c = one("SELECT * FROM contents WHERE id=? AND deleted_at IS NULL", (w["content_id"],))
+        if c and c["status"] not in ("posted", "cancelled"):
+            d = v["data"]
+            cap = d["caption"] + ("\n\n" + " ".join(d["hashtags"]) if d["hashtags"] else "")
+            st = "ready" if c["status"] in ("idea", "drafting", "review", "changes") else c["status"]
+            execute("UPDATE contents SET caption=?, status=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?",
+                    (cap, st, who, now_iso(), now_iso(), c["id"]))
+            record("content", c["id"], c["brand_id"], who, "comment", f"Chốt nội dung AI (việc #{wid_}, bản {n}) → caption + Đã duyệt")
+    return _work_out(one("SELECT * FROM ai_works WHERE id=?", (wid_,)))
+
+
+@app.post("/api/works/{wid_}/unapprove")
+def unapprove_work(request: Request, wid_: int):
+    require_manager(request)
+    w = _work_get(request, wid_)
+    if w["status"] != "approved":
+        raise HTTPException(400, "Việc chưa chốt")
+    execute("UPDATE ai_works SET status='review', approved_version=NULL, approved_by=NULL, approved_at=NULL, updated_at=? WHERE id=?",
+            (now_iso(), wid_))
+    record("work", wid_, w["brand_id"], actor(request), "comment", "Bỏ chốt")
+    return _work_out(one("SELECT * FROM ai_works WHERE id=?", (wid_,)))
+
+
+@app.delete("/api/works/{wid_}")
+def delete_work(request: Request, wid_: int):
+    require_manager(request)
+    w = _work_get(request, wid_)
+    execute("DELETE FROM ai_works WHERE id=?", (wid_,))
+    log("INFO", f"{actor(request)} xóa việc AI #{wid_} ({w['title']})")
+    return {"ok": True}
+
+
+@app.get("/api/works/{wid_}/download")
+def download_work(request: Request, wid_: int):
+    w = _work_get(request, wid_)
+    if w["status"] != "approved":
+        raise HTTPException(400, "Chốt xong mới tải về được")
+    v = next(x for x in json.loads(w["versions"]) if x["n"] == w["approved_version"])
+    name = (slug(w["title"]) or "noi_dung")[:60] + f"_{wid_}.md"
+    from fastapi.responses import Response
+    return Response(ai.work_markdown(w, v).encode("utf-8"), media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ---------------------------------------------------------------- giai đoạn 5: giọng đọc (ElevenLabs) & video (Veo) + ghép
+
+def _media_get(request, jid):
+    media.ensure_schema()
+    j = one("SELECT * FROM media_jobs WHERE id=?", (jid,))
+    if not j:
+        raise HTTPException(404, "Không có việc giọng/video này")
+    check_brand(request, j["brand_id"])
+    return j
+
+
+def _media_out(j, full=True):
+    vs = json.loads(j["versions"] or "[]")
+    cfg = json.loads(j["config_json"] or "{}")
+    o = {k: j[k] for k in ("id", "workspace_id", "brand_id", "work_id", "content_id", "kind", "title", "status",
+                           "progress", "quote_credits", "is_free_redo", "paid_runs", "free_redo_used",
+                           "approved_version", "approved_by", "approved_at", "error", "created_by", "created_at", "updated_at")}
+    o["status_name"] = media.STATUS_VI.get(j["status"], j["status"])
+    o["config"] = cfg
+    o["version_count"] = len(vs)
+    o["redo_left"] = max(0, media.MAX_MEDIA_VERSIONS - len(vs))
+    o["balance"] = billing.balance(j["workspace_id"])
+    o["free_redo_available"] = (
+        j["paid_runs"] >= 1 and j["free_redo_used"] < int(billing.config()["media_pricing"].get("free_redo", 1))
+    )
+    if full:
+        o["script_text"] = j["script_text"]
+        o["scenes"] = json.loads(j["scenes_json"] or "[]")
+        o["versions"] = vs
+        o["pending_feedback"] = j["pending_feedback"] or ""
+        if j["paid_runs"] >= 1:
+            o["next_redo_quote"] = media.redo_quote(j)
+    else:
+        o["latest_asset_id"] = vs[-1]["asset_id"] if vs else None
+    return o
+
+
+def _check_media_providers(kind, cfg):
+    if kind == "voice":
+        if not media.elevenlabs_enabled():
+            raise HTTPException(400, "Máy chủ chưa bật ElevenLabs API (thiếu ELEVENLABS_API_KEY trong .env).")
+    else:
+        if not media.veo_enabled():
+            raise HTTPException(400, "Máy chủ chưa bật Veo API (thiếu GEMINI_API_KEY hoặc VEO_API_KEY trong .env).")
+        if cfg.get("include_voice") and not media.elevenlabs_enabled():
+            raise HTTPException(400, "Video có bật giọng đọc nhưng máy chủ chưa có ELEVENLABS_API_KEY. Thêm key hoặc tắt tùy chọn giọng đọc.")
+        if not media.ffmpeg_path():
+            raise HTTPException(400, "Máy chủ chưa cài ffmpeg để ghép video.")
+
+
+@app.get("/api/media/capabilities")
+def media_capabilities(request: Request):
+    media.ensure_schema()
+    c = media.capabilities()
+    c["voices"] = media.list_voices()
+    ws = auth.current_ws(request)
+    c["balance"] = billing.balance(ws) if ws else 0
+    return c
+
+
+@app.get("/api/media/voices")
+def media_voices(request: Request):
+    return media.list_voices()
+
+
+class MediaQuoteIn(BaseModel):
+    kind: str = "video"
+    config: dict = {}
+    script_text: str = ""
+    job_id: Optional[int] = None
+
+
+@app.post("/api/media/quote")
+def media_quote_api(request: Request, body: MediaQuoteIn):
+    media.ensure_schema()
+    try:
+        if body.job_id:
+            j = _media_get(request, body.job_id)
+            q = media.redo_quote(j, body.config)
+            ws = j["workspace_id"]
+        else:
+            q = media.quote(body.kind, body.config, text=body.script_text)
+            ws = auth.current_ws(request)
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+    q["balance"] = billing.balance(ws) if ws else 0
+    q["enough_credit"] = billing._internal(ws) or (q["balance"] >= q["total_credits"])
+    return q
+
+
+class MediaJobIn(BaseModel):
+    brand_id: Optional[str] = None
+    work_id: Optional[int] = None
+    content_id: Optional[int] = None
+    kind: str = "video"
+    title: str = ""
+    script_text: str = ""
+    scenes: Optional[list] = None
+    config: dict = {}
+
+
+@app.post("/api/media/jobs")
+def create_media_job(request: Request, body: MediaJobIn):
+    require_manager(request)
+    media.ensure_schema()
+    if body.kind not in ("voice", "video"):
+        raise HTTPException(400, "Loại chỉ nhận: voice hoặc video")
+    bid = body.brand_id
+    cid = body.content_id
+    title = (body.title or "").strip()[:140]
+    script_text = (body.script_text or "").strip()[:6000]
+    scenes = body.scenes or []
+    cfg_in = dict(body.config or {})
+
+    if body.work_id:
+        w = _work_get(request, body.work_id)
+        bid = w["brand_id"]
+        cid = cid or w["content_id"]
+        vs = json.loads(w["versions"] or "[]")
+        v = next((x for x in vs if x["n"] == (w["approved_version"] or (vs[-1]["n"] if vs else 0))), None)
+        d = (v or {}).get("data") or {}
+        if not title:
+            title = (d.get("title") or w["title"])[:140]
+        if not scenes and d.get("script"):
+            scenes = d["script"]
+        if not script_text:
+            if scenes:
+                script_text = "\n".join((sc.get("voiceover") or "").strip() for sc in scenes if (sc.get("voiceover") or "").strip())
+            else:
+                script_text = (d.get("hook") or "") + ("\n" + d.get("caption", "") if d.get("caption") else "")
+            script_text = script_text.strip()[:6000]
+        if d.get("cta") and not cfg_in.get("cta_text"):
+            cfg_in["cta_text"] = d["cta"][:140]
+        if scenes and "duration" not in cfg_in and body.kind == "video":
+            tot = sum(int(sc.get("seconds") or 4) for sc in scenes)
+            cfg_in["duration"] = min(media.DURATIONS, key=lambda x: abs(x - tot))
+
+    if not bid:
+        raise HTTPException(400, "Chọn dự án")
+    check_brand(request, bid)
+    _raw_brand(bid)
+    if not title:
+        title = ("Giọng đọc" if body.kind == "voice" else "Video") + " mới"
+    if body.kind == "voice" and not script_text:
+        raise HTTPException(400, "Nhập lời đọc để tạo giọng đọc")
+    try:
+        media.check_safety(title + "\n" + script_text + "\n" + json.dumps(scenes, ensure_ascii=False))
+        q = media.quote(body.kind, cfg_in, text=script_text)
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+
+    ws = accounts.project_workspace(bid) or auth.current_ws(request)
+    jid = execute(
+        "INSERT INTO media_jobs(workspace_id, brand_id, work_id, content_id, kind, title, script_text, scenes_json, "
+        "config_json, status, quote_credits, is_free_redo, base_duration, base_quality, base_include_voice, "
+        "created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (ws, bid, body.work_id, cid, body.kind, title, script_text, json.dumps(scenes, ensure_ascii=False),
+         json.dumps(q["config"], ensure_ascii=False), "quoted", q["total_credits"], 0,
+         q["duration"], q["quality"], 1 if q["config"]["include_voice"] else 0,
+         actor(request), now_iso(), now_iso()),
+    )
+    record("media", jid, bid, actor(request), "create", f"Báo giá {body.kind}: {q['total_credits']} credit")
+    out = _media_out(one("SELECT * FROM media_jobs WHERE id=?", (jid,)))
+    out["quote"] = q
+    return out
+
+
+@app.get("/api/media/jobs")
+def list_media_jobs(request: Request, brand_id: Optional[str] = None, work_id: Optional[int] = None,
+                    content_id: Optional[int] = None, kind: Optional[str] = None, status: Optional[str] = None):
+    media.ensure_schema()
+    params = []
+    sql = "SELECT * FROM media_jobs WHERE 1=1" + _scope(request, brand_id, "brand_id", params)
+    if work_id:
+        sql += " AND work_id=?"
+        params.append(work_id)
+    if content_id:
+        sql += " AND content_id=?"
+        params.append(content_id)
+    if kind:
+        sql += " AND kind=?"
+        params.append(kind)
+    if status:
+        sql += " AND status=?"
+        params.append(status)
+    return [_media_out(j, full=False) for j in query(sql + " ORDER BY id DESC LIMIT 200", params)]
+
+
+@app.get("/api/media/jobs/{jid}")
+def get_media_job(request: Request, jid: int):
+    return _media_out(_media_get(request, jid), full=True)
+
+
+class MediaPatchIn(BaseModel):
+    title: Optional[str] = None
+    script_text: Optional[str] = None
+    config: Optional[dict] = None
+
+
+@app.patch("/api/media/jobs/{jid}")
+def patch_media_job(request: Request, jid: int, body: MediaPatchIn):
+    require_manager(request)
+    j = _media_get(request, jid)
+    if j["status"] not in ("quoted", "error"):
+        raise HTTPException(400, "Chỉ sửa được khi đang chờ đồng ý báo giá hoặc lỗi")
+    title = (body.title.strip()[:140] if body.title is not None else j["title"])
+    txt = (body.script_text.strip()[:6000] if body.script_text is not None else j["script_text"])
+    cfg = {**json.loads(j["config_json"] or "{}"), **(body.config or {})}
+    try:
+        media.check_safety(title + "\n" + txt)
+        q = media.redo_quote(j, cfg) if j["paid_runs"] >= 1 else media.quote(j["kind"], cfg, text=txt)
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+    execute(
+        "UPDATE media_jobs SET title=?, script_text=?, config_json=?, quote_credits=?, is_free_redo=?, status='quoted', error=NULL, updated_at=? WHERE id=?",
+        (title, txt, json.dumps(q["config"], ensure_ascii=False), q["total_credits"], 1 if q["is_free_redo"] else 0, now_iso(), jid),
+    )
+    out = _media_out(one("SELECT * FROM media_jobs WHERE id=?", (jid,)))
+    out["quote"] = q
+    return out
+
+
+def _start_media_run(request, j, q, feedback):
+    cfg = q["config"]
+    _check_media_providers(j["kind"], cfg)
+    try:
+        media.check_safety((j["title"] or "") + "\n" + (j["script_text"] or "") + "\n" + (feedback or ""))
+        media.check_concurrency(j["workspace_id"])
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+    credits_needed = int(q["total_credits"])
+    hold_id = None
+    if credits_needed > 0:
+        ver_next = len(json.loads(j["versions"] or "[]")) + 1
+        note = f"Tạo {'giọng đọc' if j['kind'] == 'voice' else 'video'} #{j['id']} (bản {ver_next}, {cfg['duration']}s)"
+        try:
+            hold_id = billing.hold(j["workspace_id"], credits_needed, ref=f"media:{j['id']}:v{ver_next}", note=note, actor=actor(request))
+        except billing.NotEnoughCredit:
+            bal = billing.balance(j["workspace_id"])
+            raise HTTPException(402, f"Không đủ credit (cần {credits_needed}, hiện có {bal}). Mua thêm credit ở mục Thanh toán.")
+    execute(
+        "UPDATE media_jobs SET status='running', progress='Đang khởi chạy…', config_json=?, quote_credits=?, is_free_redo=?, "
+        "hold_id=?, pending_feedback=?, error=NULL, updated_at=? WHERE id=?",
+        (json.dumps(cfg, ensure_ascii=False), credits_needed, 1 if q["is_free_redo"] else 0,
+         hold_id, feedback or "", now_iso(), j["id"]),
+    )
+    record("media", j["id"], j["brand_id"], actor(request), "comment",
+           f"Bắt đầu tạo ({'miễn phí làm lại' if q['is_free_redo'] else f'giữ tạm {credits_needed} credit'})")
+    media.run_job_async(j["id"], cfg, feedback or "", actor(request), user(request).get("id"),
+                        hold_id, credits_needed, bool(q["is_free_redo"]))
+    return _media_out(one("SELECT * FROM media_jobs WHERE id=?", (j["id"],)))
+
+
+@app.post("/api/media/jobs/{jid}/confirm")
+def confirm_media_job(request: Request, jid: int):
+    require_manager(request)
+    j = _media_get(request, jid)
+    if j["status"] not in ("quoted", "error"):
+        raise HTTPException(400, "Việc này không ở trạng thái chờ đồng ý báo giá")
+    cfg = json.loads(j["config_json"] or "{}")
+    q = media.redo_quote(j, cfg) if j["paid_runs"] >= 1 else media.quote(j["kind"], cfg, text=j["script_text"])
+    return _start_media_run(request, j, q, j["pending_feedback"] or "")
+
+
+class MediaRedoIn(BaseModel):
+    feedback: str = ""
+    config: Optional[dict] = None
+    confirm: bool = False
+
+
+@app.post("/api/media/jobs/{jid}/redo")
+def redo_media_job(request: Request, jid: int, body: MediaRedoIn):
+    require_manager(request)
+    j = _media_get(request, jid)
+    if j["status"] == "running":
+        raise HTTPException(400, "Đang tạo, chờ xong đã")
+    if j["status"] == "approved":
+        raise HTTPException(400, "Đã chốt. Bỏ chốt trước nếu muốn làm lại.")
+    vs = json.loads(j["versions"] or "[]")
+    if len(vs) >= media.MAX_MEDIA_VERSIONS:
+        raise HTTPException(400, f"Đã làm lại tối đa {media.MAX_MEDIA_VERSIONS} bản.")
+    fb = (body.feedback or "").strip()[:2000]
+    try:
+        q = media.redo_quote(j, body.config)
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+    if body.confirm or q["total_credits"] == 0:
+        return _start_media_run(request, j, q, fb)
+    execute(
+        "UPDATE media_jobs SET status='quoted', config_json=?, quote_credits=?, is_free_redo=?, pending_feedback=?, error=NULL, updated_at=? WHERE id=?",
+        (json.dumps(q["config"], ensure_ascii=False), q["total_credits"], 1 if q["is_free_redo"] else 0, fb, now_iso(), jid),
+    )
+    out = _media_out(one("SELECT * FROM media_jobs WHERE id=?", (jid,)))
+    out["quote"] = q
+    return out
+
+
+class MediaApproveIn(BaseModel):
+    version: Optional[int] = None
+
+
+@app.post("/api/media/jobs/{jid}/approve")
+def approve_media_job(request: Request, jid: int, body: MediaApproveIn):
+    require_manager(request)
+    j = _media_get(request, jid)
+    if j["status"] != "review":
+        raise HTTPException(400, "Chỉ chốt được việc đang chờ duyệt")
+    vs = json.loads(j["versions"] or "[]")
+    n = body.version or (vs[-1]["n"] if vs else 0)
+    v = next((x for x in vs if x["n"] == n), None)
+    if not v:
+        raise HTTPException(400, "Không có bản này")
+    who = actor(request)
+    execute(
+        "UPDATE media_jobs SET status='approved', approved_version=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?",
+        (n, who, now_iso(), now_iso(), jid),
+    )
+    record("media", jid, j["brand_id"], who, "comment", f"Đã chốt bản {n}")
+    if j["content_id"]:
+        record("content", j["content_id"], j["brand_id"], who, "comment",
+               f"Đã chốt {'giọng đọc' if j['kind'] == 'voice' else 'video'} (việc media #{jid}, bản {n})")
+    return _media_out(one("SELECT * FROM media_jobs WHERE id=?", (jid,)))
+
+
+@app.post("/api/media/jobs/{jid}/unapprove")
+def unapprove_media_job(request: Request, jid: int):
+    require_manager(request)
+    j = _media_get(request, jid)
+    if j["status"] != "approved":
+        raise HTTPException(400, "Việc chưa chốt")
+    execute(
+        "UPDATE media_jobs SET status='review', approved_version=NULL, approved_by=NULL, approved_at=NULL, updated_at=? WHERE id=?",
+        (now_iso(), jid),
+    )
+    record("media", jid, j["brand_id"], actor(request), "comment", "Bỏ chốt")
+    return _media_out(one("SELECT * FROM media_jobs WHERE id=?", (jid,)))
+
+
+@app.post("/api/media/jobs/{jid}/cancel")
+def cancel_media_job(request: Request, jid: int):
+    require_manager(request)
+    j = _media_get(request, jid)
+    if j["status"] != "quoted":
+        raise HTTPException(400, "Chỉ hủy được việc đang chờ đồng ý báo giá")
+    if j["hold_id"]:
+        billing.release(j["hold_id"], reason=f"Hủy việc media #{jid}")
+    new_st = "review" if json.loads(j["versions"] or "[]") else "cancelled"
+    execute("UPDATE media_jobs SET status=?, hold_id=NULL, pending_feedback=NULL, updated_at=? WHERE id=?", (new_st, now_iso(), jid))
+    return _media_out(one("SELECT * FROM media_jobs WHERE id=?", (jid,)))
+
+
+@app.delete("/api/media/jobs/{jid}")
+def delete_media_job(request: Request, jid: int):
+    require_manager(request)
+    j = _media_get(request, jid)
+    if j["status"] == "running":
+        raise HTTPException(400, "Đang tạo, không xóa được lúc này")
+    if j["hold_id"]:
+        billing.release(j["hold_id"], reason=f"Xóa việc media #{jid}")
+    for a in query("SELECT * FROM media_assets WHERE job_id=?", (jid,)):
+        p = media.asset_path(a)
+        if p and p.exists():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    execute("DELETE FROM media_assets WHERE job_id=?", (jid,))
+    execute("DELETE FROM media_jobs WHERE id=?", (jid,))
+    return {"ok": True}
+
+
+@app.get("/api/media/assets/{aid}")
+def get_media_asset(request: Request, aid: int, download: int = 0):
+    media.ensure_schema()
+    a = one("SELECT * FROM media_assets WHERE id=?", (aid,))
+    if not a:
+        raise HTTPException(404, "Không có file media này")
+    check_brand(request, a["brand_id"])
+    p = media.asset_path(a)
+    if not p or not p.exists():
+        raise HTTPException(404, "File media không còn trên máy chủ (có thể đã quá hạn 90 ngày)")
+    headers = {}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{a["filename"]}"'
+    return FileResponse(p, media_type=a["mime"], headers=headers)
+
+
+# ---------------------------------------------------------------- giai đoạn 6: OAuth kết nối kênh, theo dõi bài đã đăng & tự học
+
+@app.get("/api/brands/{bid}/oauth")
+def brand_oauth_list(request: Request, bid: str):
+    check_brand(request, bid)
+    oauth.ensure_schema()
+    return {
+        "providers": oauth.providers_status(),
+        "connections": oauth.list_connections(bid),
+    }
+
+
+@app.post("/api/brands/{bid}/oauth/{platform}/start")
+def brand_oauth_start(request: Request, bid: str, platform: str):
+    require_manager(request)
+    check_brand(request, bid)
+    _raw_brand(bid)
+    oauth.ensure_schema()
+    ws = accounts.project_workspace(bid) or auth.current_ws(request)
+    redirect_uri = f"{mailer.public_url(request)}/api/oauth/{platform}/callback"
+    st = oauth.create_state(ws, bid, platform, user(request).get("id"), actor(request), redirect_uri)
+    try:
+        auth_url = oauth.build_auth_url(platform, st, redirect_uri)
+    except oauth.OAuthError as e:
+        raise HTTPException(400, str(e))
+    return {"auth_url": auth_url, "redirect_uri": redirect_uri}
+
+
+@app.get("/api/oauth/{platform}/callback")
+def oauth_callback(platform: str, code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    from fastapi.responses import HTMLResponse, RedirectResponse
+    if error:
+        return HTMLResponse(f"<h3>Không kết nối được {platform}</h3><p>{error}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
+    if not code or not state:
+        return HTMLResponse("<h3>Thiếu mã ủy quyền (code/state)</h3><a href='/'>Quay lại SocialHub</a>", status_code=400)
+    try:
+        conn_row = oauth.handle_callback(platform, code, state)
+        try:
+            oauth.sync_connection(conn_row["brand_id"], platform)
+        except Exception:
+            pass
+    except oauth.OAuthError as e:
+        return HTMLResponse(f"<h3>Lỗi kết nối {platform}</h3><p>{e}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
+    return RedirectResponse(url=f"/?oauth=ok&platform={platform}&brand={conn_row['brand_id']}", status_code=302)
+
+
+@app.post("/api/brands/{bid}/oauth/{platform}/sync")
+def brand_oauth_sync(request: Request, bid: str, platform: str):
+    require_manager(request)
+    check_brand(request, bid)
+    try:
+        res = oauth.sync_connection(bid, platform)
+    except oauth.OAuthError as e:
+        raise HTTPException(400, str(e))
+    record("brand", 0, bid, actor(request), "comment", f"Đồng bộ OAuth {platform}: {res['posts_synced']} bài")
+    return res
+
+
+@app.delete("/api/brands/{bid}/oauth/{platform}")
+def brand_oauth_disconnect(request: Request, bid: str, platform: str):
+    require_manager(request)
+    check_brand(request, bid)
+    oauth.disconnect(bid, platform)
+    record("brand", 0, bid, actor(request), "comment", f"Ngắt kết nối OAuth {platform}")
+    return {"ok": True}
+
+
+class MarkPostedIn(BaseModel):
+    post_url: str = ""
+    posted_at: Optional[str] = None
+
+
+@app.post("/api/contents/{cid}/mark-posted")
+def mark_content_posted_api(request: Request, cid: int, body: MarkPostedIn):
+    require_manager(request)
+    c = _get("contents", cid, request)
+    url = (body.post_url or "").strip()
+    if url and not re.match(r"^https?://", url, re.I):
+        url = "https://" + url
+    res = learning.mark_content_posted(cid, url, body.posted_at)
+    record("content", cid, c["brand_id"], actor(request), "change",
+           "Đánh dấu Đã đăng" + (f" ({url})" if url else "") + (f" · khớp bài #{res['linked_post_id']}" if res["linked_post_id"] else ""))
+    return res
+
+
+@app.get("/api/brands/{bid}/tracking")
+def brand_tracking(request: Request, bid: str, days: int = 30):
+    check_brand(request, bid)
+    learning.ensure_schema()
+    return {
+        "summary": learning.tracking_summary(bid, days=days),
+        "learning": learning.latest_learning(bid),
+    }
+
+
+class LearningRunIn(BaseModel):
+    days: int = 30
+    use_ai: bool = True
+
+
+@app.post("/api/brands/{bid}/learning/run")
+def brand_learning_run(request: Request, bid: str, body: LearningRunIn):
+    require_manager(request)
+    check_brand(request, bid)
+    ws = accounts.project_workspace(bid) or auth.current_ws(request)
+    lr = learning.run_learning(ws, user(request).get("id"), bid, days=body.days, use_ai=body.use_ai, who=actor(request))
+    record("brand", 0, bid, actor(request), "comment", f"Rút kinh nghiệm từ {lr['posts_analyzed']} bài đã đăng ({lr['source']})")
+    return lr
+
+
+class LearningPatchIn(BaseModel):
+    pinned_rules: Optional[list[str]] = None
+    active: Optional[bool] = None
+
+
+@app.patch("/api/brands/{bid}/learning/{lid}")
+def brand_learning_patch(request: Request, bid: str, lid: int, body: LearningPatchIn):
+    require_manager(request)
+    check_brand(request, bid)
+    lr = learning.update_learning(lid, bid, pinned_rules=body.pinned_rules, active=body.active)
+    if not lr:
+        raise HTTPException(404, "Không có bản kinh nghiệm này")
+    return lr
+
+
+# ---------------------------------------------------------------- giai đoạn 7: giám sát sức khỏe, pháp lý & vận hành VPS
+
+@app.get("/healthz")
+def healthz():
+    return ops.health_status(VERSION, _STARTED_AT)
+
+
+@app.get("/legal/terms")
+def legal_terms():
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(ops.terms_html())
+
+
+@app.get("/legal/privacy")
+def legal_privacy():
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(ops.privacy_html())
+
+
+@app.get("/api/admin/system")
+def admin_system(request: Request):
+    require_admin(request)
+    return ops.system_report(VERSION, _STARTED_AT, request)
+
+
+# ---------------------------------------------------------------- luồng 3 bước cho task / bài: Tạo nội dung -> Duyệt -> Đăng
+
+def _find_flow_work(item_type, item_id, content_id=None):
+    ai.ensure_schema()
+    if item_type == "task":
+        w = one("SELECT * FROM ai_works WHERE task_id=? ORDER BY id DESC LIMIT 1", (item_id,))
+        if not w and content_id:
+            w = one("SELECT * FROM ai_works WHERE content_id=? ORDER BY id DESC LIMIT 1", (content_id,))
+        return w
+    return one("SELECT * FROM ai_works WHERE content_id=? ORDER BY id DESC LIMIT 1", (item_id,))
+
+
+def _attach_task_steps(rows):
+    if not rows:
+        return rows
+    ai.ensure_schema()
+    tids = [r["id"] for r in rows]
+    cids = [r["content_id"] for r in rows if r.get("content_id")]
+    w_by_t, w_by_c, c_by_id = {}, {}, {}
+    for w in query(f"SELECT id, task_id, content_id, status, versions FROM ai_works WHERE task_id IN ({','.join('?'*len(tids))}) ORDER BY id", tids):
+        w_by_t[w["task_id"]] = w
+    if cids:
+        for w in query(f"SELECT id, task_id, content_id, status, versions FROM ai_works WHERE content_id IN ({','.join('?'*len(cids))}) ORDER BY id", cids):
+            w_by_c[w["content_id"]] = w
+        for c in query(f"SELECT id, status, caption, post_url FROM contents WHERE id IN ({','.join('?'*len(cids))})", cids):
+            c_by_id[c["id"]] = c
+    for r in rows:
+        w = w_by_t.get(r["id"]) or (w_by_c.get(r["content_id"]) if r.get("content_id") else None)
+        c = c_by_id.get(r["content_id"]) if r.get("content_id") else None
+        has_ver = bool(w and json.loads(w["versions"] or "[]"))
+        posted = bool((c and c["status"] == "posted") or r["status"] == "done")
+        approved = bool(posted or (w and w["status"] == "approved") or (c and c["status"] in ("ready", "posted")))
+        created = bool(approved or has_ver or (r.get("result") or "").strip() or (c and (c.get("caption") or "").strip()))
+        r["step_created"] = created
+        r["step_approved"] = approved
+        r["step_posted"] = posted
+    return rows
+
+
+def _attach_content_steps(rows):
+    if not rows:
+        return rows
+    ai.ensure_schema()
+    cids = [r["id"] for r in rows]
+    w_by_c = {}
+    for w in query(f"SELECT id, content_id, status, versions FROM ai_works WHERE content_id IN ({','.join('?'*len(cids))}) ORDER BY id", cids):
+        w_by_c[w["content_id"]] = w
+    for r in rows:
+        w = w_by_c.get(r["id"])
+        has_ver = bool(w and json.loads(w["versions"] or "[]"))
+        posted = r["status"] == "posted"
+        approved = bool(posted or r["status"] == "ready" or (w and w["status"] == "approved"))
+        created = bool(approved or has_ver or (r.get("caption") or "").strip())
+        r["step_created"] = created
+        r["step_approved"] = approved
+        r["step_posted"] = posted
+    return rows
+
+
+def _flow_load(request, item_type, item_id):
+    if item_type not in ("task", "content"):
+        raise HTTPException(400, "item_type phải là task hoặc content")
+    ai.ensure_schema()
+    media.ensure_schema()
+    if item_type == "task":
+        item = _get("tasks", item_id, request)
+        c = one("SELECT * FROM contents WHERE id=? AND deleted_at IS NULL", (item["content_id"],)) if item.get("content_id") else None
+    else:
+        item = _get("contents", item_id, request)
+        c = item
+    w = _find_flow_work(item_type, item_id, c["id"] if c else None)
+    vs = json.loads(w["versions"] or "[]") if w else []
+    cur_v = next((x for x in vs if x["n"] == (w["approved_version"] or (vs[-1]["n"] if vs else 0))), None) if w else None
+    data = (cur_v or {}).get("data") or {
+        "title": item["title"],
+        "hook": "",
+        "script": [],
+        "slides": [],
+        "caption": (c["caption"] if c and c.get("caption") else (item.get("result") or "")),
+        "hashtags": [],
+        "comments": [],
+        "cta": "",
+        "notes": item.get("description") or item.get("brief") or "",
+    }
+    posted = bool((c and c["status"] == "posted") or (item_type == "task" and item["status"] == "done"))
+    approved = bool(posted or (w and w["status"] == "approved") or (c and c["status"] in ("ready", "posted")))
+    created = bool(approved or vs or (data.get("caption") or "").strip() or (data.get("hook") or "").strip() or data.get("script") or data.get("slides"))
+    m_conds, m_params = [], []
+    if w:
+        m_conds.append("work_id=?")
+        m_params.append(w["id"])
+    if c:
+        m_conds.append("content_id=?")
+        m_params.append(c["id"])
+    mjs = [_media_out(m, full=True) for m in query(f"SELECT * FROM media_jobs WHERE {' OR '.join(m_conds)} ORDER BY id DESC LIMIT 20", m_params)] if m_conds else []
+    txt_hint = ((item["title"] or "") + " " + (item.get("description") or item.get("brief") or "")).lower()
+    fmt = (c.get("format") if c else "") or ""
+    kind = (w["kind"] if w else (_FMT_KIND.get(fmt) or ("video" if re.search(r"video|kịch bản|reel|tiktok|short", txt_hint) else ("carousel" if re.search(r"carousel|slide|ảnh", txt_hint) else "caption"))))
+    return {
+        "item_type": item_type,
+        "item_id": item_id,
+        "brand_id": item["brand_id"],
+        "title": item["title"],
+        "kind": kind,
+        "item": item,
+        "content": c,
+        "work": _work_out(w, full=True) if w else None,
+        "data": data,
+        "media_jobs": mjs,
+        "steps": {"created": created, "approved": approved, "posted": posted},
+        "ai_enabled": ai.enabled(),
+        "gdrive_connected": bool((gdrive.status_out(item["brand_id"]).get("connection") or {}).get("folder_id")),
+    }
+
+
+def _ensure_flow_work(request, st):
+    if st["work"]:
+        return one("SELECT * FROM ai_works WHERE id=?", (st["work"]["id"],))
+    bid = st["brand_id"]
+    ws = accounts.project_workspace(bid) or auth.current_ws(request)
+    cid = st["content"]["id"] if st["content"] else None
+    tid = st["item_id"] if st["item_type"] == "task" else None
+    req = (st["item"].get("description") or st["item"].get("brief") or st["title"])[:4000]
+    wid_ = execute(
+        "INSERT INTO ai_works(workspace_id, brand_id, content_id, task_id, kind, length, title, request, status, versions, created_by, created_at, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (ws, bid, cid, tid, st["kind"], "medium", st["title"][:120], req, "review",
+         json.dumps([{"n": 1, "data": ai.clean_work(st["data"], st["kind"]), "feedback": "", "created_at": now_iso(), "created_by": actor(request)}], ensure_ascii=False),
+         actor(request), now_iso(), now_iso()),
+    )
+    return one("SELECT * FROM ai_works WHERE id=?", (wid_,))
+
+
+@app.get("/api/flow/{item_type}/{item_id}")
+def get_flow_item(request: Request, item_type: str, item_id: int):
+    return _flow_load(request, item_type, item_id)
+
+
+class FlowContentIn(BaseModel):
+    data: dict
+    kind: Optional[str] = None
+    approve: bool = False
+
+
+@app.put("/api/flow/{item_type}/{item_id}/content")
+def save_flow_content(request: Request, item_type: str, item_id: int, body: FlowContentIn):
+    require_manager(request)
+    st = _flow_load(request, item_type, item_id)
+    if body.kind in ai.WORK_KINDS:
+        st["kind"] = body.kind
+    w = _ensure_flow_work(request, st)
+    vs = json.loads(w["versions"] or "[]")
+    clean = ai.clean_work({**st["data"], **(body.data or {})}, st["kind"])
+    who = actor(request)
+    if vs:
+        vs[-1]["data"] = clean
+        vs[-1]["edited_by"] = who
+    else:
+        vs.append({"n": 1, "data": clean, "feedback": "", "created_at": now_iso(), "created_by": who})
+    cur_n = vs[-1]["n"]
+    if body.approve:
+        execute(
+            "UPDATE ai_works SET kind=?, status='approved', versions=?, approved_version=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?",
+            (st["kind"], json.dumps(vs, ensure_ascii=False), cur_n, who, now_iso(), now_iso(), w["id"]),
+        )
+        if st["content"] and st["content"]["status"] not in ("posted", "cancelled"):
+            cap = clean["caption"] + ("\n\n" + " ".join(clean["hashtags"]) if clean["hashtags"] else "")
+            execute("UPDATE contents SET caption=?, status='ready', approved_by=?, approved_at=?, updated_at=? WHERE id=?",
+                    (cap, who, now_iso(), now_iso(), st["content"]["id"]))
+        if item_type == "task":
+            execute("UPDATE tasks SET result=?, status=CASE WHEN status='todo' THEN 'review' ELSE status END, updated_at=? WHERE id=?",
+                    (clean["caption"] or clean["hook"], now_iso(), item_id))
+        record(item_type, item_id, st["brand_id"], who, "change", "Đã duyệt nội dung")
+    else:
+        execute("UPDATE ai_works SET kind=?, versions=?, status=CASE WHEN status='approved' THEN 'approved' ELSE 'review' END, updated_at=? WHERE id=?",
+                (st["kind"], json.dumps(vs, ensure_ascii=False), now_iso(), w["id"]))
+        if st["content"] and clean["caption"]:
+            cap = clean["caption"] + ("\n\n" + " ".join(clean["hashtags"]) if clean["hashtags"] else "")
+            execute("UPDATE contents SET caption=?, updated_at=? WHERE id=?", (cap, now_iso(), st["content"]["id"]))
+        if item_type == "task" and (clean["caption"] or clean["hook"]):
+            execute("UPDATE tasks SET result=?, status=CASE WHEN status='todo' THEN 'doing' ELSE status END, updated_at=? WHERE id=?",
+                    (clean["caption"] or clean["hook"], now_iso(), item_id))
+    return _flow_load(request, item_type, item_id)
+
+
+class RegenFieldIn(BaseModel):
+    field: str
+    instruction: str = ""
+    current_data: Optional[dict] = None
+    kind: Optional[str] = None
+
+
+@app.post("/api/flow/{item_type}/{item_id}/regen-field")
+def regen_flow_field(request: Request, item_type: str, item_id: int, body: RegenFieldIn):
+    require_manager(request)
+    if not ai.enabled():
+        raise HTTPException(400, "Máy chủ chưa bật Claude API (thiếu ANTHROPIC_API_KEY trong .env).")
+    st = _flow_load(request, item_type, item_id)
+    if body.kind in ai.WORK_KINDS:
+        st["kind"] = body.kind
+    w = _ensure_flow_work(request, st)
+    ws = w["workspace_id"]
+    try:
+        ai.check_quota(ws)
+    except ai.AIError as e:
+        _ai_err(e)
+    cur_data = ai.clean_work({**st["data"], **(body.current_data or {})}, st["kind"])
+    ctx_blocks = _work_context(w, [], body.instruction)
+    try:
+        new_data = ai.regen_field(ws, user(request).get("id"), ctx_blocks, cur_data, st["kind"], body.field, body.instruction)
+    except ai.AIError as e:
+        _ai_err(e)
+    vs = json.loads(w["versions"] or "[]")
+    who = actor(request)
+    if vs:
+        vs[-1]["data"] = new_data
+        vs[-1]["edited_by"] = who
+    else:
+        vs.append({"n": 1, "data": new_data, "feedback": body.instruction, "created_at": now_iso(), "created_by": who})
+    execute("UPDATE ai_works SET kind=?, versions=?, updated_at=? WHERE id=?",
+            (st["kind"], json.dumps(vs, ensure_ascii=False), now_iso(), w["id"]))
+    record(item_type, item_id, st["brand_id"], who, "comment", f"AI tạo lại mục {body.field}" + (f": {body.instruction}" if body.instruction else ""))
+    return _flow_load(request, item_type, item_id)
+
+
+class CompletePostIn(BaseModel):
+    post_url: str = ""
+
+
+@app.post("/api/flow/{item_type}/{item_id}/complete-post")
+def complete_flow_post(request: Request, item_type: str, item_id: int, body: CompletePostIn):
+    require_manager(request)
+    st = _flow_load(request, item_type, item_id)
+    url = (body.post_url or "").strip()
+    if url and not re.match(r"^https?://", url, re.I):
+        url = "https://" + url
+    who = actor(request)
+    linked = None
+    if st["content"]:
+        res = learning.mark_content_posted(st["content"]["id"], url)
+        linked = res["linked_post_id"] if res else None
+        execute("UPDATE tasks SET status='done', link=COALESCE(NULLIF(?, ''), link), updated_at=? WHERE content_id=? AND deleted_at IS NULL",
+                (url, now_iso(), st["content"]["id"]))
+    if item_type == "task":
+        execute("UPDATE tasks SET status='done', link=COALESCE(NULLIF(?, ''), link), updated_at=? WHERE id=?",
+                (url, now_iso(), item_id))
+    record(item_type, item_id, st["brand_id"], who, "change", "Đã đăng nội dung — hoàn tất task" + (f" ({url})" if url else ""))
+    out = _flow_load(request, item_type, item_id)
+    out["linked_post_id"] = linked
+    return out
+
+
+# ---------------------------------------------------------------- Google Drive của khách (OAuth drive.file — không cần CASA)
+
+@app.get("/api/brands/{bid}/gdrive")
+def brand_gdrive_status(request: Request, bid: str):
+    check_brand(request, bid)
+    return gdrive.status_out(bid)
+
+
+@app.post("/api/brands/{bid}/gdrive/start")
+def brand_gdrive_start(request: Request, bid: str):
+    require_manager(request)
+    check_brand(request, bid)
+    b = _raw_brand(bid)
+    ws = accounts.project_workspace(bid) or auth.current_ws(request)
+    redirect_uri = f"{mailer.public_url(request)}/api/gdrive/callback"
+    st = gdrive.create_state(ws, bid, b.get("name") or bid, actor(request), redirect_uri)
+    try:
+        auth_url = gdrive.build_auth_url(st, redirect_uri)
+    except gdrive.DriveError as e:
+        raise HTTPException(400, str(e))
+    return {"auth_url": auth_url, "redirect_uri": redirect_uri}
+
+
+@app.get("/api/gdrive/callback")
+def gdrive_callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
+    from fastapi.responses import HTMLResponse, RedirectResponse
+    if error:
+        return HTMLResponse(f"<h3>Không kết nối được Google Drive</h3><p>{error}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
+    if not code or not state:
+        return HTMLResponse("<h3>Thiếu mã ủy quyền Google Drive</h3><a href='/'>Quay lại SocialHub</a>", status_code=400)
+    try:
+        conn_row = gdrive.handle_callback(code, state)
+    except gdrive.DriveError as e:
+        return HTMLResponse(f"<h3>Lỗi kết nối Google Drive</h3><p>{e}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
+    flag = "ok" if conn_row.get("folder_id") else "need_folder"
+    return RedirectResponse(url=f"/?gdrive={flag}&brand={conn_row['brand_id']}", status_code=302)
+
+
+class GDriveLinkIn(BaseModel):
+    folder_ref: str
+
+
+@app.post("/api/brands/{bid}/gdrive/link-folder")
+def brand_gdrive_link(request: Request, bid: str, body: GDriveLinkIn):
+    require_manager(request)
+    check_brand(request, bid)
+    try:
+        res = gdrive.link_folder(bid, body.folder_ref)
+    except gdrive.DriveError as e:
+        raise HTTPException(400, str(e))
+    record("brand", 0, bid, actor(request), "comment", f"Gắn thư mục Google Drive ({res['synced_files']} file)")
+    return res
+
+
+@app.post("/api/brands/{bid}/gdrive/create-folder")
+def brand_gdrive_create(request: Request, bid: str):
+    require_manager(request)
+    check_brand(request, bid)
+    b = _raw_brand(bid)
+    try:
+        res = gdrive.create_project_folder(bid, b.get("name") or bid)
+    except gdrive.DriveError as e:
+        raise HTTPException(400, str(e))
+    record("brand", 0, bid, actor(request), "comment", f"Tạo thư mục dự án trên Google Drive: SocialHub/{b.get('name') or bid}")
+    return res
+
+
+@app.post("/api/brands/{bid}/gdrive/sync")
+def brand_gdrive_sync(request: Request, bid: str):
+    require_manager(request)
+    check_brand(request, bid)
+    try:
+        return gdrive.sync_brand(bid)
+    except gdrive.DriveError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/brands/{bid}/gdrive/export-work/{wid_}")
+def brand_gdrive_export_work(request: Request, bid: str, wid_: int):
+    require_manager(request)
+    check_brand(request, bid)
+    w = _work_get(request, wid_)
+    if w["brand_id"] != bid:
+        raise HTTPException(403, "Việc không thuộc dự án này")
+    vs = json.loads(w["versions"] or "[]")
+    if not vs:
+        raise HTTPException(400, "Chưa có nội dung để lưu lên Drive")
+    v = next((x for x in vs if x["n"] == (w["approved_version"] or vs[-1]["n"])), vs[-1])
+    name = (slug(w["title"]) or "noi_dung")[:60] + f"_{wid_}.md"
+    try:
+        return gdrive.export_to_drive(bid, "kich_ban", name, ai.work_markdown(w, v).encode("utf-8"), "text/markdown")
+    except gdrive.DriveError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/brands/{bid}/gdrive/export-media/{aid}")
+def brand_gdrive_export_media(request: Request, bid: str, aid: int):
+    require_manager(request)
+    check_brand(request, bid)
+    media.ensure_schema()
+    a = one("SELECT * FROM media_assets WHERE id=?", (aid,))
+    if not a or a["brand_id"] != bid:
+        raise HTTPException(404, "Không có file media này")
+    p = media.asset_path(a)
+    if not p or not p.exists():
+        raise HTTPException(404, "File media không còn trên máy chủ")
+    try:
+        return gdrive.export_to_drive(bid, "video", a["filename"], p.read_bytes(), a["mime"])
+    except gdrive.DriveError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/brands/{bid}/gdrive")
+def brand_gdrive_disconnect(request: Request, bid: str):
+    require_manager(request)
+    check_brand(request, bid)
+    gdrive.disconnect(bid)
+    record("brand", 0, bid, actor(request), "comment", "Ngắt kết nối Google Drive")
+    return {"ok": True}
 
 
 def run():

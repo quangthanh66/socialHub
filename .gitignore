@@ -4,6 +4,8 @@ config/accounts.yaml
 config/*client_secret*.json
 data/*
 !data/.gitkeep
+knowledge/*.md
+!knowledge/brand.md
 .venv/
 __pycache__/
 *.pyc

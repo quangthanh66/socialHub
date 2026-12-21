@@ -1,5 +1,14 @@
 # SocialHub: quản lý công việc marketing đa kênh, có Claude hỗ trợ
 
+## Chạy nhanh 1 lệnh trên máy Windows mới (sau khi pull từ GitHub)
+```cmd
+git clone https://github.com/quangthanh66/socialHub.git
+cd socialHub
+run.cmd
+```
+- **`run.cmd`**: tự cài Python (nếu thiếu), `ffmpeg`, tạo `.venv`, cài thư viện, tạo `.env` và chạy tại `http://localhost:8800`.
+- **`run_public.cmd`**: làm y hệt `run.cmd` + tự cài/chạy Cloudflare Tunnel miễn phí (không cần thẻ Visa) để mở link **HTTPS công khai** (`https://*.trycloudflare.com`) cho cả team cùng test.
+
 Tool chạy trên một máy Windows, mở bằng trình duyệt tại `http://localhost:8800`.
 
 **Tool KHÔNG đăng bài và KHÔNG trả lời comment/tin nhắn.** Người trong team tự làm việc đó trên app. SocialHub giúp quản lý công việc, lịch nội dung và theo dõi số liệu; Claude hỗ trợ lên kế hoạch, viết nội dung, phân tích.
@@ -32,7 +41,7 @@ Tool chạy trên một máy Windows, mở bằng trình duyệt tại `http://l
 2. Chép file đó sang máy chủ (máy văn phòng bật 24/7), bấm đúp, bấm **Yes** khi Windows hỏi quyền.
 3. Bộ cài tự làm: cài Python, thư viện, Git, Claude Code → hỏi tên các dự án, **mật khẩu chung** (lưu ở `SITE_PASSWORD` trong `.env`), tên các thành viên → mở tường lửa cho mạng văn phòng → (tuỳ chọn) cài Tailscale trên **máy chủ** và bật **Funnel** để có link `https://<tên-máy>.<tailnet>.ts.net` dùng từ bất cứ đâu → tự chạy cùng Windows, không cho máy ngủ.
 4. Đăng nhập Claude Code khi cửa sổ Claude hiện ra (gõ `/exit` khi xong).
-5. **Nhân viên không cần cài gì:** mở link (trong văn phòng `http://<IP máy chủ>:8800`, ở ngoài dùng link https), nhập mật khẩu chung, chọn "Tôi là…". Link được lưu ra Desktop máy chủ. Nhập sai 10 lần/15 phút thì máy đó bị khoá 15 phút. Ai có mật khẩu chung đều có quyền quản lý (kể cả xem mật khẩu kênh), nên dùng mật khẩu dài nếu mở link Internet.
+5. **Người dùng không cần cài gì:** mở link (trong văn phòng `http://<IP máy chủ>:8800`, ở ngoài dùng link https), **đăng ký / đăng nhập bằng email**. Người đăng ký đầu tiên là **quản trị hệ thống** và nhận các dự án đang có. Đăng nhập sai nhiều lần thì máy đó bị khoá 15 phút.
 6. **Cập nhật bản mới (1 nút):** sửa code ở máy khác → `git push` lên GitHub → trên máy chủ vào **Cài đặt → Cập nhật phần mềm** → **Kiểm tra bản mới** → **Cập nhật ngay**. Tool tải bản mới, chạy thử, sao lưu, chép đè rồi tự khởi động lại (cần chạy bằng `start.bat`/tự khởi động). Repo riêng tư nên máy chủ cần `GITHUB_TOKEN` trong `.env` (GitHub → Settings → Developer settings → Fine-grained tokens → chỉ repo này → Contents: Read-only). Cách cũ vẫn dùng được: đóng gói lại rồi chạy file cài mới.
    Dù cập nhật cách nào, dữ liệu (`data/`), `.env`, `config/accounts.yaml`, file thông tin dự án đã sửa đều giữ nguyên.
 
@@ -59,15 +68,23 @@ lên tab Lịch, kèm bản tóm tắt. Thường mất 1–5 phút. Máy không
 - Tự sao lưu 3:00 sáng mỗi ngày vào `data/backups` (giữ 14 bản). Muốn chép thêm sang thư mục Google Drive: đặt `BACKUP_EXTRA_DIR` trong `.env`.
 - `start.bat` tự khởi động lại tool nếu bị lỗi dừng.
 
-**Đăng nhập & phân quyền:** mặc định không cần đăng nhập, mỗi người chọn "Tôi là…" ở góc phải (dùng một mình hoặc team nhỏ tin nhau). Vào **Cài đặt → Thành viên**, đặt mật khẩu cho một **quản lý** là bật đăng nhập cho cả team. Quản lý: duyệt bài, sửa quy tắc, cài đặt. Nhân viên: chỉ thấy dự án được giao.
+**Tài khoản & workspace (từ bản 3.0):** mỗi người có tài khoản riêng (email + mật khẩu) và ít nhất 1 workspace. Mời người vào workspace ở **Cài đặt → Workspace & thành viên** (gửi email nếu đã cấu hình SMTP, hoặc sao chép link mời); mọi người trong workspace cùng thấy mọi dự án/kênh của workspace, người ngoài không thấy gì. Vai trò: **Chủ** (mời/gỡ người, đổi vai trò), **Thành viên** (làm mọi việc), **Chỉ xem**. Đổi workspace ở góc phải trên. **Quản trị hệ thống** (người đăng ký đầu tiên) thấy thêm: trang Quản trị (khóa tài khoản, cấp mật khẩu tạm), sao lưu, cập nhật, nhật ký, đồng bộ Chrome máy chủ. Tạm thời *Yêu cầu cho Claude* và *đồng bộ bằng Chrome máy chủ* chỉ chạy cho workspace chính (đang dùng tài khoản Claude của máy chủ), mở cho mọi workspace khi chuyển sang Claude API.
 
 Muốn máy khác trong mạng LAN mở: bật đăng nhập như trên, trong `.env` đặt `HOST=0.0.0.0`, rồi mở `http://<IP-máy-chạy>:8800`. Mở ra Internet thì nên dùng Tailscale (mạng riêng), không mở cổng trực tiếp.
 
+**Gói & credit (từ bản 3.1):** gói và credit gắn với workspace. Gói **Miễn phí** (mặc định 1 dự án, 2 người, 10 credit dùng thử 30 ngày) và **VIP** (nhiều dự án/người hơn, cộng credit mỗi 30 ngày, credit gói hết hạn cuối kỳ). Mua thêm credit lẻ (giữ 365 ngày). Chủ workspace mua ở **Cài đặt → Gói & credit**, thanh toán qua **PayOS** (quét QR chuyển khoản, tự xác nhận; hub luôn tự hỏi lại PayOS trước khi kích hoạt, không tin riêng tin báo). Credit dùng theo 2 bước: giữ tạm khi người dùng đồng ý, trừ thật khi xong, lỗi thì tự hoàn đúng phần đã giữ; mọi thay đổi có trong lịch sử credit. Quản trị (Cài đặt → Bảng giá, doanh thu & credit): sửa bảng giá/giới hạn, ghi nhận chuyển khoản tay, cộng/trừ credit, xem doanh thu, đăng ký địa chỉ tin báo với PayOS (cần `PUBLIC_URL` https). Workspace chính không giới hạn, không cần mua.
+
+**AI tạo dự án & lập lịch (từ bản 3.2, cần `ANTHROPIC_API_KEY` trong `.env`):** chạy hết trên máy chủ bằng Claude API, dùng được cho mọi workspace.
+- **Cài đặt → Dự án & kênh → ✨ Tạo dự án bằng AI**: AI hỏi từng câu (gõ chữ, bấm chọn, dán link, tải logo), có nút Quay lại, tự lưu nháp. Dán link website thì AI đọc trước để hỏi ít hơn. Xong AI lập hồ sơ thương hiệu + danh sách kênh để xem/sửa rồi lưu.
+- **Thông tin dự án → ✨ AI đọc kênh, phân tích & gợi ý lịch**: đọc số liệu công khai từ link kênh (không cần mật khẩu; follower và số bài lưu vào Số liệu), rồi phân tích và đề xuất lịch 1-4 tuần. Tick bài muốn làm → **Thêm vào Lịch** (trạng thái Ý tưởng).
+- **Việc giao AI** (menu trái): giao AI viết kịch bản video ngắn, carousel/ảnh, hoặc caption (chọn độ dài, gắn với bài trong Lịch nếu muốn; trong từng bài cũng có nút **Nhờ AI viết**). AI viết theo hồ sơ thương hiệu + thông tin đã chốt. Chưa ưng thì ghi góp ý → **Làm lại** (giữ mọi bản cũ, tối đa 10 bản); ưng thì sửa tay nếu cần rồi **Chốt**. Bản đã chốt có nút sao chép caption/lời đọc/từng bình luận và **Tải về (.md)**; nếu gắn bài trong Lịch thì caption + hashtag tự điền vào bài và bài chuyển sang Đã duyệt.
+- Mỗi lần gọi AI được ghi token + chi phí USD theo workspace (quản trị xem ở Bảng giá, doanh thu & credit). Giới hạn lượt AI/ngày theo gói (mặc định Miễn phí 30, VIP 300; workspace chính không giới hạn), quản trị sửa được.
+
 ## 3. Khai báo thương hiệu và kênh
 
-**Cách dễ nhất (ai cũng làm được):** bấm **+ Dự án** trên thanh dự án (hoặc Cài đặt → Dự án & kênh → Import), chọn 1 file `.md` (mẫu: `static/du_an_mau.md`, có nút Tải file mẫu). Tool đọc tên dự án (dòng `# ...`), các kênh (dòng `- Facebook: link`, `- TikTok: @tên`…) và nội dung thông tin dự án, rồi hiện bảng để kiểm tra/sửa; bấm **Xác nhận** mới lưu. Import file trùng tên dự án = cập nhật (bản cũ được lưu). Quản lý còn có nút Sửa / Ẩn dự án, từ máy nào cũng được (ẩn dự án vẫn giữ dữ liệu; thêm lại cùng tên là hiện lại). Tool ghi vào `config/accounts.yaml`, bản cũ lưu ở `data/accounts.yaml.bak`.
+**Cách dễ nhất (ai cũng làm được):** bấm **+ Dự án** trên thanh dự án (hoặc Cài đặt → Dự án & kênh → Import), chọn 1 file `.md` (mẫu: `static/du_an_mau.md`, có nút Tải file mẫu). Tool đọc tên dự án (dòng `# ...`), các kênh (dòng `- Facebook: link`, `- TikTok: @tên`…) và nội dung thông tin dự án, rồi hiện bảng để kiểm tra/sửa; bấm **Xác nhận** mới lưu. Import file trùng tên dự án = cập nhật (bản cũ được lưu). Quản lý còn có nút Sửa / Ẩn dự án, từ máy nào cũng được (ẩn dự án vẫn giữ dữ liệu; thêm lại cùng tên là hiện lại). Dự án lưu trong database (bảng `projects`), thuộc workspace đang mở; khác workspace thì trùng tên vẫn được.
 
-Kết nối API số liệu (token) thì sửa tay file `config/accounts.yaml` trên máy chủ theo mẫu `config/accounts.example.yaml`. Mỗi brand khai báo những kênh nó có.
+Từ bản 3.0, danh sách dự án nằm trong database: lần chạy đầu tiên tool tự chuyển các dự án trong `config/accounts.yaml` vào workspace chính (file giữ nguyên nhưng sửa file sau đó không còn tác dụng). Token API của kênh (mẫu `config/accounts.example.yaml`) nằm trong cấu hình dự án ở database.
 Kênh nào chưa có API thì để `{}` hoặc chỉ ghi `handle` → số liệu nhập tay / CSV / Claude.
 Không cần khởi động lại tool: tool đọc lại file này mỗi lần dùng.
 
@@ -97,12 +114,15 @@ Không dùng API. Mỗi tuần vào TikTok Studio → Phân tích → tải dữ
 Hoặc nhờ Claude đọc qua trình duyệt (mục 6).
 
 ### Claude tự đọc số liệu bằng trình duyệt (kênh không có API)
-Nút **🔄 Cập nhật số liệu** trên đầu trang: chọn trình duyệt của máy chủ đang đăng nhập các kênh (Chrome hoặc Edge; Safari không hỗ trợ) → Claude Code điều khiển chính trình duyệt đó, đọc follower + số liệu từng bài 14 ngày gần đây (xem, thích, bình luận, chia sẻ) rồi ghi vào hub.
-- Cần trên máy chủ: Claude Code (`claude`), Node.js (`npx`), Chrome hoặc Edge đã đăng nhập Facebook/Instagram/TikTok.
-- Cài 1 lần: tiện ích **Playwright Extension** (Chrome Web Store) vào đúng hồ sơ trình duyệt, sao chép mã token của tiện ích dán vào popup. Có token thì chạy tự động không cần bấm "Cho phép".
-- Tự chạy mỗi giờ trong khung giờ cài đặt (mặc định 7h–17h, chỉnh ở tab **Số liệu**); bấm nút để chạy 1 lần bất kỳ lúc nào.
-- Claude chỉ làm trong nhóm tab riêng (xong tự đóng), chỉ đọc, không bấm thích/bình luận/đăng; chỉ có công cụ trình duyệt + công cụ ghi số liệu, khóa vào đúng dự án. Gặp trang đăng nhập/xác minh thì bỏ qua kênh đó và báo lại.
+Mọi lượt đồng bộ chạy trên **1 Chrome của máy chủ**: Claude Code (`claude -p --chrome`) điều khiển Chrome đó qua tiện ích **Claude in Chrome**, đọc follower + số liệu từng bài 14 ngày gần đây (xem, thích, bình luận, chia sẻ) rồi ghi vào hub. Nút **🔄 Đồng bộ số liệu** trên đầu trang: bấm là chạy ngay, không cần chọn gì; nút hiện lần đồng bộ gần nhất / tiến trình. Cài đặt, lịch, lấy lịch sử, kết quả và lỗi: **Cài đặt → Đồng bộ số liệu**.
+- Chuẩn bị 1 lần trên máy chủ: Claude Code đã đăng nhập; Chrome có tiện ích Claude in Chrome (cùng tài khoản Claude). Không cần cài thêm gì. Edge/Safari không hỗ trợ.
+- **Tài khoản an toàn**: tạo 1 tài khoản Facebook riêng chỉ để xem số liệu, ở từng Page/Instagram cấp quyền thấp nhất *Xem số liệu (Insights)*, đăng nhập tài khoản này trên Chrome máy chủ. Không dùng tài khoản admin chính và không gom các thương hiệu khác nhau vào 1 Business: tài khoản xem số liệu có bị khóa thì các kênh vẫn an toàn. TikTok: số liệu từng video là công khai, không cần đăng nhập (chỉ cần đăng nhập đúng tài khoản của kênh nếu muốn số theo từng ngày).
+- Tự chạy mỗi giờ trong khung giờ cài đặt (mặc định 7h–17h, chỉnh ở **Cài đặt → Đồng bộ số liệu**); bấm nút để chạy 1 lần bất kỳ lúc nào.
+- Claude chỉ mở tab riêng (xong tự đóng), chỉ đọc, không bấm thích/bình luận/đăng; không có công cụ nhập form/tải file/chạy JS; công cụ hub chỉ có ghi số liệu, khóa vào đúng dự án. Gặp trang đăng nhập/xác minh thì bỏ qua kênh đó và báo lại.
 - Mỗi lượt dùng hạn mức Claude của tài khoản đăng nhập trên máy chủ. Kênh đã nối API thì Claude bỏ qua.
+- **Lịch sử theo ngày**: bấm *Lấy lịch sử* ở Cài đặt → Đồng bộ số liệu (28/60/90 ngày, làm 1 lần): Claude đọc số theo từng ngày ở TikTok Studio / Meta Business Suite (cần quyền xem số liệu của kênh). Sau đó lượt đồng bộ đầu tiên mỗi ngày tự đọc lại 3 ngày gần nhất.
+- **Tự vận hành, không cần người**: Chrome máy chủ đang tắt → hub tự mở Chrome; chưa nhận diện hoặc Chrome đổi mã (cài lại tiện ích) → hub tự nhận diện lại Chrome của máy chủ (mở thử địa chỉ 127.0.0.1 mà chỉ máy chủ vào được) rồi chạy lại 1 lần; số vô lý (thích > lượt xem) tự bị loại; hub khởi động lại giữa chừng → lượt dở được đánh dấu, giờ sau chạy tiếp. Lỗi không tự sửa được (Claude Code hết đăng nhập, tiện ích Claude bị gỡ, kênh bắt đăng nhập lại) hiện ⚠️ trên nút đầu trang, lý do ở Cài đặt → Đồng bộ số liệu.
+- Máy chủ nên: tự đăng nhập Windows khi bật máy (hub tự chạy lúc đăng nhập), không ngủ/tắt màn hình khóa máy trong giờ chạy, Chrome đặt "Tiếp tục chạy ứng dụng nền khi đóng Google Chrome".
 
 ### Hiệu quả theo định dạng (format)
 Tab **Số liệu** có bảng so sánh định dạng (video ngắn, carousel, ảnh, livestream…): số bài, lượt xem TB, tương tác TB, tỉ lệ tương tác, % so với kỳ trước, theo cả dự án và từng kênh.
@@ -174,12 +194,12 @@ app/backup.py         sao lưu / khôi phục
 app/platforms/        đọc số liệu từng nền tảng (chỉ đọc)
 static/index.html     giao diện dashboard
 mcp_server.py         kết nối Claude
-config/accounts.yaml  thương hiệu, kênh, token
+config/accounts.yaml  (bản cũ) dự án/kênh/token, chỉ dùng để chuyển vào database lần đầu
 knowledge/            kiến thức thương hiệu cho Claude
 data/                 database, log
 ```
 
-Sao lưu: tự động (xem mục 2). Bản sao lưu gồm database và `knowledge/`; riêng `config/accounts.yaml` (chứa token) tự chép tay.
+Sao lưu: tự động (xem mục 2). Bản sao lưu gồm database (cả tài khoản, workspace, dự án, token kênh) và `knowledge/`: giữ kín như mật khẩu.
 
 ## 8. Giới hạn cần biết
 

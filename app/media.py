@@ -1,0 +1,890 @@
+"""Giọng đọc (ElevenLabs API), video (Google Veo API) và ghép video (ffmpeg).
+
+Luồng credit:
+- Báo giá trước (quote / redo_quote) dựa trên billing.config()["media_pricing"].
+- Người dùng đồng ý -> billing.hold() giữ tạm credit -> chạy nền.
+- Xong -> lưu asset vào data/media/<workspace_id>/, billing.capture() trừ thật.
+- Lỗi / timeout -> billing.release() hoàn 100% credit tự động.
+- Làm lại: lần 1 tính phí, lần 2 miễn phí nếu giữ nguyên độ dài & chất lượng (và tùy chọn giọng đọc), từ lần 3 tính phí.
+"""
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+
+from . import billing
+from .config import BASE_DIR, DATA_DIR
+from .db import execute, log, now_iso, one, query, tx
+
+MEDIA_DIR = DATA_DIR / "media"
+MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+
+ELEVENLABS_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+VEO_MODEL_STANDARD = os.getenv("VEO_MODEL_STANDARD", "veo-3.0-fast-generate-001")
+VEO_MODEL_HIGH = os.getenv("VEO_MODEL_HIGH", "veo-3.0-generate-001")
+MAX_CONCURRENT_PER_WS = 2
+MAX_MEDIA_VERSIONS = 10
+
+# Giá USD ước tính để thống kê chi phí thật ở trang quản trị
+ELEVENLABS_USD_PER_CHAR = 0.00022       # ~$0.22 / 1.000 ký tự
+VEO_USD_PER_SEC = {"standard": 0.15, "high": 0.35}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS media_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id INTEGER NOT NULL,
+    brand_id TEXT NOT NULL,
+    work_id INTEGER,
+    content_id INTEGER,
+    kind TEXT NOT NULL,                      -- voice|video
+    title TEXT NOT NULL,
+    script_text TEXT NOT NULL DEFAULT '',
+    scenes_json TEXT NOT NULL DEFAULT '[]',
+    config_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'quoted',   -- quoted|running|review|approved|error|cancelled
+    progress TEXT,
+    quote_credits INTEGER NOT NULL DEFAULT 0,
+    is_free_redo INTEGER NOT NULL DEFAULT 0,
+    hold_id INTEGER,
+    paid_runs INTEGER NOT NULL DEFAULT 0,
+    free_redo_used INTEGER NOT NULL DEFAULT 0,
+    base_duration INTEGER,
+    base_quality TEXT,
+    base_include_voice INTEGER NOT NULL DEFAULT 1,
+    pending_feedback TEXT,
+    versions TEXT NOT NULL DEFAULT '[]',     -- [{n, asset_id, duration_sec, credits, cost_usd, feedback, config, created_at, created_by}]
+    approved_version INTEGER,
+    approved_by TEXT,
+    approved_at TEXT,
+    error TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_jobs_brand ON media_jobs(brand_id, id);
+CREATE INDEX IF NOT EXISTS idx_media_jobs_ws ON media_jobs(workspace_id, status);
+CREATE TABLE IF NOT EXISTS media_assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id INTEGER NOT NULL,
+    brand_id TEXT NOT NULL,
+    job_id INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    kind TEXT NOT NULL,                      -- voice|video
+    filename TEXT NOT NULL,
+    rel_path TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    duration_sec REAL NOT NULL DEFAULT 0,
+    expires_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_assets_job ON media_assets(job_id, version);
+"""
+
+_schema_done = False
+
+
+def ensure_schema():
+    global _schema_done
+    if _schema_done:
+        return
+    with tx() as c:
+        c.executescript(SCHEMA)
+    _schema_done = True
+
+
+class MediaError(Exception):
+    pass
+
+
+# ---------- tùy chọn cấu hình (cho người không chuyên) ----------
+
+GOALS = {
+    "auto": "Để tool chọn",
+    "sales": "Bán hàng / chốt đơn",
+    "intro": "Giới thiệu thương hiệu",
+    "story": "Kể chuyện / chia sẻ",
+    "guide": "Hướng dẫn / mẹo hay",
+}
+
+PLATFORMS = {
+    "auto": {"label": "Để tool chọn (dọc 9:16)", "ratio": "9:16"},
+    "tiktok": {"label": "TikTok (9:16)", "ratio": "9:16"},
+    "reels": {"label": "Facebook / Instagram Reels (9:16)", "ratio": "9:16"},
+    "shorts": {"label": "YouTube Shorts (9:16)", "ratio": "9:16"},
+    "square": {"label": "Bài đăng vuông (1:1)", "ratio": "1:1"},
+    "youtube": {"label": "YouTube ngang (16:9)", "ratio": "16:9"},
+}
+
+DURATIONS = [15, 30, 60]
+
+STYLES = {
+    "auto": {"label": "Để tool chọn", "prompt": "clean modern commercial look, natural lighting, sharp focus"},
+    "cinematic": {"label": "Điện ảnh", "prompt": "cinematic film look, warm color grading, shallow depth of field, smooth camera movement"},
+    "ugc": {"label": "Đời thường (UGC)", "prompt": "authentic handheld smartphone style, natural daylight, relatable everyday setting"},
+    "minimal": {"label": "Tối giản sang trọng", "prompt": "minimalist studio aesthetic, soft diffused lighting, clean uncluttered composition"},
+    "energetic": {"label": "Năng động, nhịp nhanh", "prompt": "vibrant colors, dynamic camera motion, upbeat commercial energy"},
+    "warm": {"label": "Ấm áp, gần gũi", "prompt": "cozy warm tones, soft golden light, friendly inviting atmosphere"},
+}
+
+MUSICS = {
+    "auto": "Để tool chọn",
+    "none": "Không nhạc nền",
+    "upbeat": "Tươi vui, năng động",
+    "chill": "Nhẹ nhàng, thư giãn",
+    "corporate": "Chuyên nghiệp, hiện đại",
+}
+
+QUALITIES = {
+    "standard": "Tiêu chuẩn (720p)",
+    "high": "Cao (1080p)",
+}
+
+DEFAULT_VOICES = [
+    {"id": "auto", "name": "Để tool chọn", "gender": "", "accent": "Tự động", "preview_url": ""},
+    {"id": "21m00Tcm4TlvDq8ikWAM", "name": "Rachel — Nữ ấm áp", "gender": "Nữ", "accent": "Đa ngôn ngữ / Việt", "preview_url": ""},
+    {"id": "pNInz6obpgDQGcFmaJgB", "name": "Adam — Nam trầm ấm", "gender": "Nam", "accent": "Đa ngôn ngữ / Việt", "preview_url": ""},
+    {"id": "9BWtsMINqrJLrRacOk9x", "name": "Aria — Nữ năng động", "gender": "Nữ", "accent": "Đa ngôn ngữ / Việt", "preview_url": ""},
+    {"id": "nPczCjzI2devNBz1zQrb", "name": "Brian — Nam chuyên nghiệp", "gender": "Nam", "accent": "Đa ngôn ngữ / Việt", "preview_url": ""},
+]
+
+STATUS_VI = {
+    "quoted": "Chờ đồng ý báo giá",
+    "running": "Đang tạo",
+    "review": "Chờ duyệt",
+    "approved": "Đã chốt",
+    "error": "Lỗi (đã hoàn credit)",
+    "cancelled": "Đã hủy",
+}
+
+RESOLUTIONS = {
+    ("9:16", "standard"): (720, 1280),
+    ("9:16", "high"): (1080, 1920),
+    ("16:9", "standard"): (1280, 720),
+    ("16:9", "high"): (1920, 1080),
+    ("1:1", "standard"): (720, 720),
+    ("1:1", "high"): (1080, 1080),
+}
+
+
+def elevenlabs_key():
+    return os.getenv("ELEVENLABS_API_KEY", "").strip()
+
+
+def veo_key():
+    return (os.getenv("GEMINI_API_KEY") or os.getenv("VEO_API_KEY") or "").strip()
+
+
+def elevenlabs_enabled():
+    return bool(elevenlabs_key())
+
+
+def veo_enabled():
+    return bool(veo_key())
+
+
+def ffmpeg_path():
+    p = os.getenv("FFMPEG_PATH", "").strip()
+    if p and Path(p).exists():
+        return p
+    return shutil.which("ffmpeg") or ""
+
+
+def capabilities():
+    return {
+        "elevenlabs": elevenlabs_enabled(),
+        "veo": veo_enabled(),
+        "ffmpeg": bool(ffmpeg_path()),
+        "elevenlabs_model": ELEVENLABS_MODEL,
+        "veo_models": {"standard": VEO_MODEL_STANDARD, "high": VEO_MODEL_HIGH},
+        "options": {
+            "goals": GOALS,
+            "platforms": PLATFORMS,
+            "durations": DURATIONS,
+            "styles": {k: v["label"] for k, v in STYLES.items()},
+            "musics": MUSICS,
+            "qualities": QUALITIES,
+        },
+        "pricing": billing.config()["media_pricing"],
+    }
+
+
+# ---------- kiểm duyệt & giới hạn ----------
+
+_BANNED_RE = re.compile(
+    r"\b(deepfake|giả\s*mạo\s*người\s*thật|khiêu\s*dâm|sex\s*video|porn|khủng\s*bố|chế\s*tạo\s*bom|ma\s*túy|lừa\s*đảo\s*ngân\s*hàng)\b",
+    re.I,
+)
+
+
+def check_safety(text):
+    if text and _BANNED_RE.search(text):
+        raise MediaError("Nội dung có từ khóa vi phạm chính sách an toàn (giả mạo người thật hoặc nội dung cấm). Vui lòng chỉnh sửa.")
+
+
+def check_concurrency(wid):
+    n = one("SELECT COUNT(*) n FROM media_jobs WHERE workspace_id=? AND status='running'", (wid,))["n"]
+    if n >= MAX_CONCURRENT_PER_WS:
+        raise MediaError(f"Workspace đang có {n} việc tạo giọng/video chạy cùng lúc (tối đa {MAX_CONCURRENT_PER_WS}). Chờ xong rồi tạo tiếp.")
+
+
+# ---------- báo giá & làm lại miễn phí ----------
+
+def estimate_voice_seconds(text):
+    words = len(re.findall(r"\S+", text or ""))
+    if words <= 0:
+        return 15
+    return max(5, min(180, math.ceil(words / 2.6)))
+
+
+def normalize_config(kind, cfg, text=""):
+    c = dict(cfg or {})
+    goal = c.get("goal") if c.get("goal") in GOALS else "auto"
+    platform = c.get("platform") if c.get("platform") in PLATFORMS else "auto"
+    ratio = PLATFORMS[platform]["ratio"]
+    style = c.get("style") if c.get("style") in STYLES else "auto"
+    music = c.get("music") if c.get("music") in MUSICS else "auto"
+    quality = c.get("quality") if c.get("quality") in QUALITIES else "standard"
+    voice_id = str(c.get("voice_id") or "auto").strip()[:80] or "auto"
+    include_voice = True if kind == "voice" else bool(c.get("include_voice", True))
+    subtitles = bool(c.get("subtitles", True))
+    use_logo = bool(c.get("use_logo", False))
+    cta_text = str(c.get("cta_text") or "").strip()[:140]
+    if kind == "voice":
+        dur = int(c.get("duration") or 0) or estimate_voice_seconds(text)
+        dur = max(5, min(180, dur))
+    else:
+        dur = int(c.get("duration") or 15)
+        if dur not in DURATIONS:
+            dur = min(DURATIONS, key=lambda x: abs(x - dur))
+    return {
+        "goal": goal,
+        "platform": platform,
+        "aspect_ratio": ratio,
+        "duration": dur,
+        "style": style,
+        "voice_id": voice_id,
+        "include_voice": include_voice,
+        "music": music,
+        "subtitles": subtitles,
+        "use_logo": use_logo,
+        "cta_text": cta_text,
+        "quality": quality,
+    }
+
+
+def quote(kind, cfg, text=""):
+    """Tính báo giá credit minh bạch theo bảng giá hiện tại của quản trị."""
+    if kind not in ("voice", "video"):
+        raise MediaError("Loại media chỉ nhận: voice hoặc video")
+    nc = normalize_config(kind, cfg, text=text)
+    mp = billing.config()["media_pricing"]
+    dur = nc["duration"]
+    breakdown = []
+    voice_credits = 0
+    video_credits = 0
+    if kind == "voice":
+        rate = float(mp.get("voice_per_sec", 0.2))
+        voice_credits = max(1, math.ceil(dur * rate)) if rate > 0 else 0
+        breakdown.append(f"Giọng đọc ({dur}s × {rate} cr/s): {voice_credits} credit")
+    else:
+        vrate = float(mp.get("video_high_per_sec", 2.0) if nc["quality"] == "high" else mp.get("video_standard_per_sec", 1.0))
+        video_credits = max(1, math.ceil(dur * vrate)) if vrate > 0 else 0
+        breakdown.append(f"Video {QUALITIES[nc['quality']]} ({dur}s × {vrate} cr/s): {video_credits} credit")
+        if nc["include_voice"]:
+            srate = float(mp.get("voice_per_sec", 0.2))
+            voice_credits = max(1, math.ceil(dur * srate)) if srate > 0 else 0
+            breakdown.append(f"Giọng đọc ({dur}s × {srate} cr/s): {voice_credits} credit")
+    total = voice_credits + video_credits
+    return {
+        "kind": kind,
+        "config": nc,
+        "duration": dur,
+        "quality": nc["quality"],
+        "voice_credits": voice_credits,
+        "video_credits": video_credits,
+        "total_credits": total,
+        "is_free_redo": False,
+        "reason": "",
+        "breakdown": breakdown,
+        "free_redo_limit": int(mp.get("free_redo", 1)),
+    }
+
+
+def redo_quote(job, new_cfg=None):
+    """Tính báo giá cho lần làm lại: lần 2 miễn phí nếu giữ nguyên độ dài & chất lượng."""
+    old_cfg = json.loads(job["config_json"] or "{}")
+    merged = {**old_cfg, **(new_cfg or {})}
+    q = quote(job["kind"], merged, text=job["script_text"])
+    mp = billing.config()["media_pricing"]
+    free_lim = int(mp.get("free_redo", 1))
+    same_spec = (
+        q["duration"] == (job["base_duration"] or old_cfg.get("duration"))
+        and q["quality"] == (job["base_quality"] or old_cfg.get("quality", "standard"))
+        and bool(q["config"]["include_voice"]) == bool(job["base_include_voice"])
+    )
+    if job["paid_runs"] >= 1 and job["free_redo_used"] < free_lim and same_spec:
+        q["total_credits"] = 0
+        q["voice_credits"] = 0
+        q["video_credits"] = 0
+        q["is_free_redo"] = True
+        q["reason"] = f"Miễn phí làm lại (lần {job['free_redo_used'] + 2}, giữ nguyên độ dài & chất lượng)"
+        q["breakdown"] = [q["reason"] + ": 0 credit"]
+    elif job["paid_runs"] >= 1 and not same_spec:
+        q["reason"] = "Đã đổi độ dài, chất lượng hoặc giọng đọc — tính phí như bản mới"
+    elif job["paid_runs"] >= 1 and job["free_redo_used"] >= free_lim:
+        q["reason"] = f"Đã dùng hết {free_lim} lần làm lại miễn phí — từ lần này tính phí"
+    return q
+
+
+# ---------- ElevenLabs API ----------
+
+_voices_cache = {"ts": 0.0, "data": None}
+
+
+def list_voices():
+    """Danh sách giọng đọc (từ ElevenLabs API nếu có key, ngược lại trả preset mặc định)."""
+    if not elevenlabs_enabled():
+        return DEFAULT_VOICES
+    if _voices_cache["data"] and time.time() - _voices_cache["ts"] < 900:
+        return _voices_cache["data"]
+    try:
+        r = httpx.get("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": elevenlabs_key()}, timeout=15)
+        r.raise_for_status()
+        out = [DEFAULT_VOICES[0]]
+        for v in (r.json().get("voices") or [])[:40]:
+            lbl = v.get("labels") or {}
+            g = {"female": "Nữ", "male": "Nam"}.get(str(lbl.get("gender", "")).lower(), lbl.get("gender", ""))
+            acc = lbl.get("accent") or lbl.get("description") or "Đa ngôn ngữ"
+            out.append({
+                "id": v["voice_id"],
+                "name": f"{v.get('name', v['voice_id'])}" + (f" — {g}" if g else ""),
+                "gender": g,
+                "accent": str(acc)[:40],
+                "preview_url": v.get("preview_url") or "",
+            })
+        _voices_cache["ts"] = time.time()
+        _voices_cache["data"] = out
+        return out
+    except Exception as e:  # noqa: BLE001
+        log("WARNING", f"ElevenLabs list_voices lỗi: {e}")
+        return DEFAULT_VOICES
+
+
+def _record_usage(wid, uid, purpose, model, units, cost_usd):
+    execute(
+        "INSERT INTO ai_usage(workspace_id, user_id, purpose, model, input_tokens, output_tokens, cache_read, cache_write, "
+        "web_searches, cost_usd, ok, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (wid, uid, purpose, model, int(units), 0, 0, 0, 0, round(float(cost_usd), 6), 1, now_iso()),
+    )
+
+
+def _resolve_voice_id(voice_id):
+    if not voice_id or voice_id == "auto":
+        return DEFAULT_VOICES[1]["id"]
+    return voice_id
+
+
+def synthesize_voice(text, voice_id, wid, uid):
+    """Gọi ElevenLabs TTS -> (mp3_bytes, cost_usd)."""
+    if not elevenlabs_enabled():
+        raise MediaError("Máy chủ chưa có ELEVENLABS_API_KEY trong .env. Quản trị viên thêm key rồi khởi động lại.")
+    clean_text = (text or "").strip()
+    if not clean_text:
+        raise MediaError("Không có lời đọc để tạo giọng.")
+    vid = _resolve_voice_id(voice_id)
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{vid}"
+    headers = {"xi-api-key": elevenlabs_key(), "Accept": "audio/mpeg", "Content-Type": "application/json"}
+    payload = {
+        "text": clean_text[:5000],
+        "model_id": ELEVENLABS_MODEL,
+        "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+    }
+    try:
+        r = httpx.post(url, headers=headers, json=payload, timeout=120)
+        if r.status_code == 401:
+            raise MediaError("ELEVENLABS_API_KEY không đúng hoặc đã bị thu hồi.")
+        if r.status_code == 429:
+            raise MediaError("ElevenLabs API đang quá tải hoặc hết hạn mức. Thử lại sau.")
+        if r.status_code >= 400:
+            raise MediaError(f"ElevenLabs API lỗi ({r.status_code}): {r.text[:250]}")
+        cost = round(len(clean_text) * ELEVENLABS_USD_PER_CHAR, 6)
+        _record_usage(wid, uid, "elevenlabs_tts", ELEVENLABS_MODEL, len(clean_text), cost)
+        return r.content, cost
+    except MediaError:
+        raise
+    except httpx.TimeoutException:
+        raise MediaError("ElevenLabs API quá thời gian phản hồi.")
+    except httpx.HTTPError as e:
+        raise MediaError(f"Không kết nối được ElevenLabs API: {e}")
+
+
+# ---------- Google Veo API ----------
+
+def generate_veo_clip(prompt, aspect_ratio, duration_sec, quality, wid, uid):
+    """Gọi Google Gemini/Veo API tạo 1 clip video MP4 -> (mp4_bytes, cost_usd)."""
+    if not veo_enabled():
+        raise MediaError("Máy chủ chưa có GEMINI_API_KEY (hoặc VEO_API_KEY) trong .env. Quản trị viên thêm key rồi khởi động lại.")
+    key = veo_key()
+    model = VEO_MODEL_HIGH if quality == "high" else VEO_MODEL_STANDARD
+    veo_ratio = aspect_ratio if aspect_ratio in ("16:9", "9:16") else "9:16"
+    clip_dur = max(5, min(8, int(duration_sec or 6)))
+    base = "https://generativelanguage.googleapis.com/v1beta"
+    headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+    payload = {
+        "instances": [{"prompt": prompt[:2000]}],
+        "parameters": {
+            "aspectRatio": veo_ratio,
+            "durationSeconds": clip_dur,
+            "personGeneration": "allow_adult",
+        },
+    }
+    try:
+        r = httpx.post(f"{base}/models/{model}:predictLongRunning", headers=headers, json=payload, timeout=60)
+        if r.status_code in (401, 403):
+            raise MediaError("GEMINI_API_KEY / VEO_API_KEY không hợp lệ hoặc chưa bật quyền Veo API.")
+        if r.status_code == 429:
+            raise MediaError("Veo API đang quá tải hoặc hết hạn mức. Thử lại sau.")
+        if r.status_code >= 400:
+            raise MediaError(f"Veo API lỗi ({r.status_code}): {r.text[:250]}")
+        op_name = (r.json() or {}).get("name")
+        if not op_name:
+            raise MediaError("Veo API không trả mã tiến trình.")
+        deadline = time.time() + 480
+        op = {}
+        while time.time() < deadline:
+            time.sleep(5)
+            pr = httpx.get(f"{base}/{op_name}", headers={"x-goog-api-key": key}, timeout=30)
+            pr.raise_for_status()
+            op = pr.json() or {}
+            if op.get("done"):
+                break
+        if not op.get("done"):
+            raise MediaError("Veo API tạo video quá thời gian cho phép (8 phút).")
+        if op.get("error"):
+            msg = op["error"].get("message") if isinstance(op["error"], dict) else str(op["error"])
+            raise MediaError(f"Veo API báo lỗi: {msg[:250]}")
+        resp = op.get("response") or {}
+        samples = (resp.get("generateVideoResponse") or {}).get("generatedSamples") or resp.get("predictions") or []
+        uri = ""
+        if samples:
+            s0 = samples[0]
+            uri = ((s0.get("video") or {}).get("uri") or s0.get("uri") or "")
+        if not uri:
+            raise MediaError("Veo API không trả link video.")
+        vr = httpx.get(uri, headers={"x-goog-api-key": key}, follow_redirects=True, timeout=180)
+        vr.raise_for_status()
+        cost = round(clip_dur * VEO_USD_PER_SEC.get(quality, 0.15), 6)
+        _record_usage(wid, uid, "veo_video", model, clip_dur, cost)
+        return vr.content, cost
+    except MediaError:
+        raise
+    except httpx.TimeoutException:
+        raise MediaError("Veo API quá thời gian phản hồi.")
+    except httpx.HTTPError as e:
+        raise MediaError(f"Không kết nối được Veo API: {e}")
+
+
+# ---------- ghép video (ffmpeg) ----------
+
+def _fmt_srt_time(sec):
+    ms = int(round(max(0.0, sec) * 1000))
+    h, rem = divmod(ms, 3600000)
+    m, rem = divmod(rem, 60000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def build_srt(scenes, total_duration, fallback_text=""):
+    """Tạo nội dung phụ đề .srt từ danh sách cảnh hoặc lời đọc."""
+    entries = []
+    if scenes:
+        t = 0.0
+        for sc in scenes:
+            dur = max(1.0, float(sc.get("seconds") or 4))
+            txt = (sc.get("on_screen_text") or sc.get("voiceover") or "").strip()
+            if txt:
+                entries.append((t, t + dur, txt))
+            t += dur
+    elif fallback_text:
+        parts = [p.strip() for p in re.split(r"[.!?\n]+", fallback_text) if p.strip()]
+        if parts:
+            step = max(1.5, float(total_duration or 15) / len(parts))
+            for i, p in enumerate(parts):
+                entries.append((i * step, (i + 1) * step, p))
+    lines = []
+    for i, (a, b, txt) in enumerate(entries, 1):
+        lines += [str(i), f"{_fmt_srt_time(a)} --> {_fmt_srt_time(b)}", txt, ""]
+    return "\n".join(lines)
+
+
+def _ff_escape_path(p):
+    s = str(p).replace("\\", "/")
+    return s.replace(":", "\\:").replace("'", "\\'")
+
+
+def _ff_escape_text(t):
+    return (t or "").replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%")
+
+
+def _find_brand_logo(brand_id):
+    """Tìm ảnh logo gần nhất của dự án (nếu người dùng đã tải lên khi phỏng vấn hoặc tạo dự án)."""
+    d = DATA_DIR / "uploads"
+    if not d.exists():
+        return None
+    for ext in ("png", "jpg", "jpeg", "webp"):
+        cand = sorted(d.glob(f"*{brand_id}*logo*.{ext}"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if cand:
+            return str(cand[0])
+    return None
+
+
+def compose_video(clip_paths, voice_path, out_path, aspect_ratio, quality, duration,
+                  music="none", srt_path=None, logo_path=None, cta_text=""):
+    """Ghép các clip video + giọng đọc + nhạc nền + phụ đề + logo/CTA bằng ffmpeg."""
+    ff = ffmpeg_path()
+    if not ff:
+        raise MediaError("Máy chủ chưa cài ffmpeg nên không ghép được video.")
+    if not clip_paths:
+        raise MediaError("Không có clip video để ghép.")
+    w, h = RESOLUTIONS.get((aspect_ratio, quality), (720, 1280))
+    dur = max(3, int(duration or 15))
+
+    with tempfile.TemporaryDirectory(prefix="sh_ff_") as tmp:
+        tmp_p = Path(tmp)
+        # 1) Chuẩn hóa và nối các clip thành 1 video nền đúng kích thước & thời lượng
+        norm_clips = []
+        for idx, cp in enumerate(clip_paths):
+            nc = tmp_p / f"c{idx}.mp4"
+            vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,format=yuv420p"
+            cmd = [ff, "-y", "-i", str(cp), "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", str(nc)]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            if r.returncode != 0:
+                raise MediaError(f"ffmpeg lỗi chuẩn hóa clip {idx + 1}: {r.stderr[-250:]}")
+            norm_clips.append(nc)
+
+        concat_txt = tmp_p / "list.txt"
+        concat_txt.write_text("\n".join(f"file '{str(c).replace(chr(92), '/')}'" for c in norm_clips), encoding="utf-8")
+        joined = tmp_p / "joined.mp4"
+        cmd = [ff, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(joined)]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            raise MediaError(f"ffmpeg lỗi ghép clip: {r.stderr[-250:]}")
+
+        # 2) Chuẩn bị bộ lọc video (logo, phụ đề, CTA)
+        inputs = ["-y", "-stream_loop", "-1", "-i", str(joined)]
+        audio_idx = None
+        music_idx = None
+        logo_idx = None
+        next_idx = 1
+
+        if voice_path and Path(voice_path).exists():
+            inputs += ["-i", str(voice_path)]
+            audio_idx = next_idx
+            next_idx += 1
+
+        music_file = None
+        if music and music not in ("none",):
+            mf = BASE_DIR / "static" / "music" / f"{'upbeat' if music == 'auto' else music}.mp3"
+            if mf.exists():
+                music_file = mf
+                inputs += ["-stream_loop", "-1", "-i", str(mf)]
+                music_idx = next_idx
+                next_idx += 1
+
+        if logo_path and Path(logo_path).exists():
+            inputs += ["-i", str(logo_path)]
+            logo_idx = next_idx
+            next_idx += 1
+
+        def _find_font():
+            for cand in (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\segoeui.ttf",
+                         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"):
+                if Path(cand).exists():
+                    return _ff_escape_path(cand)
+            return ""
+
+        font_esc = _find_font()
+
+        def _run_final(with_subs=True, with_cta=True):
+            fc = []
+            v_cur = "[0:v]"
+            v_filtered = False
+            if logo_idx is not None:
+                lw = max(64, int(w * 0.14))
+                fc.append(f"[{logo_idx}:v]scale={lw}:-1[lg]")
+                fc.append(f"{v_cur}[lg]overlay=W-w-24:24[vlg]")
+                v_cur = "[vlg]"
+                v_filtered = True
+            if with_subs and srt_path and Path(srt_path).exists() and Path(srt_path).stat().st_size > 0:
+                sp = _ff_escape_path(srt_path)
+                fc.append(f"{v_cur}subtitles='{sp}':force_style='FontName=Arial,FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,MarginV=36'[vsub]")
+                v_cur = "[vsub]"
+                v_filtered = True
+            if with_cta and cta_text:
+                ct = _ff_escape_text(cta_text[:80])
+                t_start = max(0, dur - 4)
+                ffont = f"fontfile='{font_esc}':" if font_esc else ""
+                fc.append(
+                    f"{v_cur}drawtext={ffont}text='{ct}':fontcolor=white:fontsize={max(24, w // 22)}:"
+                    f"box=1:boxcolor=black@0.6:boxborderw=12:x=(w-text_w)/2:y=h-text_h-80:enable='gte(t,{t_start})'[vcta]"
+                )
+                v_cur = "[vcta]"
+                v_filtered = True
+
+            a_map = None
+            if audio_idx is not None and music_idx is not None:
+                fc.append(f"[{music_idx}:a]volume=0.14[mus]")
+                fc.append(f"[{audio_idx}:a][mus]amix=inputs=2:duration=first:dropout_transition=2[aout]")
+                a_map = "[aout]"
+            elif audio_idx is not None:
+                a_map = f"{audio_idx}:a"
+            elif music_idx is not None:
+                fc.append(f"[{music_idx}:a]volume=0.25[aout]")
+                a_map = "[aout]"
+
+            cmd_f = [ff] + inputs
+            if fc:
+                cmd_f += ["-filter_complex", ";".join(fc)]
+            cmd_f += ["-map", v_cur if v_filtered else "0:v"]
+            if a_map:
+                cmd_f += ["-map", a_map, "-c:a", "aac", "-b:a", "128k"]
+            else:
+                cmd_f += ["-an"]
+            cmd_f += ["-t", str(dur), "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+                      "-movflags", "+faststart", str(out_path)]
+            return subprocess.run(cmd_f, capture_output=True, text=True, timeout=240)
+
+        res = _run_final(with_subs=True, with_cta=True)
+        if res.returncode != 0 and (srt_path or cta_text):
+            # Fallback nếu máy thiếu font cho drawtext/subtitles
+            log("WARNING", f"ffmpeg subtitles/drawtext fallback: {res.stderr[-200:]}")
+            res = _run_final(with_subs=False, with_cta=False)
+        if res.returncode != 0:
+            raise MediaError(f"ffmpeg lỗi xuất video: {res.stderr[-250:]}")
+
+
+# ---------- xây prompt cho Veo ----------
+
+def _build_scene_prompts(job, cfg, feedback=""):
+    scenes = json.loads(job["scenes_json"] or "[]")
+    style_p = STYLES.get(cfg["style"], STYLES["auto"])["prompt"]
+    goal_p = GOALS.get(cfg["goal"], "")
+    dur = cfg["duration"]
+    # Veo mỗi clip tối đa ~8s: 15s -> 2 clip, 30s -> 4 clip, 60s -> 6 clip
+    target_clips = 2 if dur <= 15 else (4 if dur <= 30 else 6)
+    clip_sec = max(5, min(8, math.ceil(dur / target_clips)))
+    prompts = []
+    if scenes:
+        # Gom cảnh vào target_clips đoạn
+        chunk = max(1, math.ceil(len(scenes) / target_clips))
+        for i in range(0, len(scenes), chunk):
+            group = scenes[i:i + chunk]
+            vis = "; ".join((g.get("visual") or g.get("voiceover") or "").strip() for g in group if (g.get("visual") or g.get("voiceover")))
+            p = f"Commercial short video scene. {vis}. Style: {style_p}. Goal: {goal_p}. No text overlays or watermarks."
+            if feedback:
+                p += f" Revision notes: {feedback}."
+            prompts.append((p, clip_sec))
+            if len(prompts) >= target_clips:
+                break
+    if not prompts:
+        base_desc = (job["script_text"] or job["title"])[:600]
+        for i in range(target_clips):
+            p = f"Commercial short video shot {i + 1} of {target_clips} about: {base_desc}. Style: {style_p}. No text overlays or watermarks."
+            if feedback:
+                p += f" Revision notes: {feedback}."
+            prompts.append((p, clip_sec))
+    return prompts
+
+
+# ---------- chạy nền + quản lý credit ----------
+
+def _set_progress(job_id, text):
+    execute("UPDATE media_jobs SET progress=?, updated_at=? WHERE id=?", (text, now_iso(), job_id))
+
+
+def _save_asset(wid, brand_id, job_id, ver, kind, data_bytes, duration_sec):
+    ext = "mp3" if kind == "voice" else "mp4"
+    mime = "audio/mpeg" if kind == "voice" else "video/mp4"
+    ws_dir = MEDIA_DIR / str(wid)
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    fname = f"media_{job_id}_v{ver}.{ext}"
+    rel = f"{wid}/{fname}"
+    full = MEDIA_DIR / rel
+    full.write_bytes(data_bytes)
+    days = int(billing.config()["media_pricing"].get("asset_days", 90))
+    exp = (datetime.now(timezone.utc) + timedelta(days=days)).replace(microsecond=0).isoformat() if days > 0 else None
+    aid = execute(
+        "INSERT INTO media_assets(workspace_id, brand_id, job_id, version, kind, filename, rel_path, mime, size_bytes, duration_sec, expires_at, created_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (wid, brand_id, job_id, ver, kind, fname, rel, mime, len(data_bytes), float(duration_sec or 0), exp, now_iso()),
+    )
+    return aid, full
+
+
+def asset_path(asset):
+    p = (MEDIA_DIR / asset["rel_path"]).resolve()
+    if not str(p).startswith(str(MEDIA_DIR.resolve())):
+        return None
+    return p
+
+
+def run_job_async(job_id, cfg, feedback, who, uid, hold_id, credits_charged, is_free_redo):
+    """Chạy tạo giọng đọc / video trong thread nền; thành công -> capture credit, lỗi -> release 100%."""
+    def go():
+        job = one("SELECT * FROM media_jobs WHERE id=?", (job_id,))
+        if not job:
+            return
+        wid = job["workspace_id"]
+        vs = json.loads(job["versions"] or "[]")
+        ver = len(vs) + 1
+        total_cost = 0.0
+        try:
+            if job["kind"] == "voice":
+                _set_progress(job_id, "Đang tạo giọng đọc bằng ElevenLabs…")
+                audio_bytes, cost = synthesize_voice(job["script_text"], cfg["voice_id"], wid, uid)
+                total_cost += cost
+                aid, _ = _save_asset(wid, job["brand_id"], job_id, ver, "voice", audio_bytes, cfg["duration"])
+            else:
+                with tempfile.TemporaryDirectory(prefix=f"sh_job_{job_id}_") as tmp:
+                    tmp_p = Path(tmp)
+                    voice_file = None
+                    if cfg.get("include_voice") and (job["script_text"] or "").strip():
+                        _set_progress(job_id, "Bước 1/3: Đang tạo giọng đọc (ElevenLabs)…")
+                        ab, c1 = synthesize_voice(job["script_text"], cfg["voice_id"], wid, uid)
+                        total_cost += c1
+                        voice_file = tmp_p / "voice.mp3"
+                        voice_file.write_bytes(ab)
+
+                    prompts = _build_scene_prompts(job, cfg, feedback=feedback)
+                    clip_paths = []
+                    for i, (pr, sec) in enumerate(prompts, 1):
+                        _set_progress(job_id, f"Bước 2/3: Đang tạo cảnh video {i}/{len(prompts)} (Veo)…")
+                        vb, c2 = generate_veo_clip(pr, cfg["aspect_ratio"], sec, cfg["quality"], wid, uid)
+                        total_cost += c2
+                        cp = tmp_p / f"clip_{i}.mp4"
+                        cp.write_bytes(vb)
+                        clip_paths.append(cp)
+
+                    _set_progress(job_id, "Bước 3/3: Đang ghép video, âm thanh & phụ đề (ffmpeg)…")
+                    srt_file = None
+                    if cfg.get("subtitles"):
+                        srt_txt = build_srt(json.loads(job["scenes_json"] or "[]"), cfg["duration"], job["script_text"])
+                        if srt_txt.strip():
+                            srt_file = tmp_p / "sub.srt"
+                            srt_file.write_text(srt_txt, encoding="utf-8")
+                    logo_p = _find_brand_logo(job["brand_id"]) if cfg.get("use_logo") else None
+                    out_mp4 = tmp_p / "final.mp4"
+                    compose_video(
+                        clip_paths=clip_paths,
+                        voice_path=str(voice_file) if voice_file else None,
+                        out_path=str(out_mp4),
+                        aspect_ratio=cfg["aspect_ratio"],
+                        quality=cfg["quality"],
+                        duration=cfg["duration"],
+                        music=cfg.get("music", "none"),
+                        srt_path=str(srt_file) if srt_file else None,
+                        logo_path=logo_p,
+                        cta_text=cfg.get("cta_text", ""),
+                    )
+                    aid, _ = _save_asset(wid, job["brand_id"], job_id, ver, "video", out_mp4.read_bytes(), cfg["duration"])
+
+            if hold_id:
+                billing.capture(hold_id)
+
+            cur = one("SELECT versions, paid_runs, free_redo_used, base_duration, base_quality, base_include_voice FROM media_jobs WHERE id=?", (job_id,))
+            cur_vs = json.loads(cur["versions"] or "[]")
+            cur_vs.append({
+                "n": ver,
+                "asset_id": aid,
+                "duration_sec": cfg["duration"],
+                "credits": int(credits_charged),
+                "is_free_redo": bool(is_free_redo),
+                "cost_usd": round(total_cost, 6),
+                "feedback": feedback or "",
+                "config": cfg,
+                "created_at": now_iso(),
+                "created_by": who,
+            })
+            paid_runs = cur["paid_runs"] + (0 if is_free_redo else 1)
+            free_used = cur["free_redo_used"] + (1 if is_free_redo else 0)
+            base_dur = cur["base_duration"] or cfg["duration"]
+            base_qual = cur["base_quality"] or cfg["quality"]
+            base_iv = cur["base_include_voice"] if cur["paid_runs"] > 0 else (1 if cfg.get("include_voice", True) else 0)
+            execute(
+                "UPDATE media_jobs SET status='review', progress=NULL, hold_id=NULL, config_json=?, versions=?, "
+                "paid_runs=?, free_redo_used=?, base_duration=?, base_quality=?, base_include_voice=?, "
+                "pending_feedback=NULL, error=NULL, updated_at=? WHERE id=?",
+                (json.dumps(cfg, ensure_ascii=False), json.dumps(cur_vs, ensure_ascii=False),
+                 paid_runs, free_used, base_dur, base_qual, base_iv, now_iso(), job_id),
+            )
+            log("INFO", f"Media job #{job_id} ({job['kind']}) xong bản {ver} · {credits_charged} credit · ${total_cost:.4f}")
+            try:
+                from . import mailer
+                mailer.notify_media_ready(uid, job["title"], job["kind"], ver)
+            except Exception:
+                pass
+        except Exception as e:  # noqa: BLE001
+            if hold_id:
+                billing.release(hold_id, reason=f"Hoàn credit do lỗi tạo {job['kind']} #{job_id}")
+            msg = str(e) if isinstance(e, MediaError) else f"Lỗi hệ thống: {str(e)[:200]}"
+            if hold_id and credits_charged > 0:
+                msg += f" — Đã hoàn {credits_charged} credit."
+            if not isinstance(e, MediaError):
+                log("ERROR", f"Media job #{job_id}: {e!r}")
+            new_status = "review" if vs else "error"
+            execute(
+                "UPDATE media_jobs SET status=?, progress=NULL, hold_id=NULL, error=?, updated_at=? WHERE id=?",
+                (new_status, msg, now_iso(), job_id),
+            )
+
+    threading.Thread(target=go, daemon=True).start()
+
+
+def cleanup_expired():
+    """Xóa file media đã quá hạn lưu trữ (mặc định 90 ngày)."""
+    ensure_schema()
+    now = now_iso()
+    rows = query("SELECT id, rel_path FROM media_assets WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+    removed = 0
+    for r in rows:
+        p = asset_path(r)
+        if p and p.exists():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        execute("DELETE FROM media_assets WHERE id=?", (r["id"],))
+        removed += 1
+    if removed:
+        log("INFO", f"Đã dọn {removed} file media hết hạn lưu trữ")
+    return removed
+
+
+def recover_stale():
+    """Khi máy chủ khởi động lại: gỡ mọi media_jobs kẹt ở 'running' và hoàn 100% credit đang giữ tạm."""
+    ensure_schema()
+    recovered = 0
+    for j in query("SELECT id, kind, hold_id, quote_credits, versions FROM media_jobs WHERE status='running'"):
+        refunded = False
+        if j["hold_id"]:
+            refunded = billing.release(j["hold_id"], reason=f"Hoàn credit do máy chủ khởi động lại khi đang tạo {j['kind']} #{j['id']}")
+        vs = json.loads(j["versions"] or "[]")
+        msg = "Máy chủ khởi động lại giữa chừng." + (f" Đã hoàn {j['quote_credits']} credit." if refunded and j["quote_credits"] else "")
+        execute(
+            "UPDATE media_jobs SET status=?, progress=NULL, hold_id=NULL, error=?, updated_at=? WHERE id=?",
+            ("review" if vs else "error", msg, now_iso(), j["id"]),
+        )
+        recovered += 1
+    if recovered:
+        log("INFO", f"Đã phục hồi {recovered} việc giọng/video bị ngắt khi khởi động lại (đã hoàn credit nếu có)")
+    return recovered

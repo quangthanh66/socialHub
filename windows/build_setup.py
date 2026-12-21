@@ -35,8 +35,12 @@ exit /b
 def files():
     out = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT, capture_output=True, text=True,
                          check=True).stdout.splitlines()
+    tracked = set(subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True,
+                                 check=True).stdout.splitlines())
     for f in sorted(set(out)):
         if f.startswith(SKIP_PREFIX) or f in SECRETS or not (ROOT / f).is_file():
+            continue
+        if f.startswith("knowledge/") and f not in tracked:     # thông tin dự án thật (chưa commit) không vào bộ cài
             continue
         yield f
 

@@ -77,6 +77,8 @@ def upsert(account_key, brand_id, platform, p, source):
     if old:
         sets, args = ["fetched_at=?", "source=?"], [now_iso(), source]
         for k in ("url", "published_at"):
+            if k == "published_at" and str(p.get(k) or "").endswith("T00:00") and old["published_at"]:
+                continue                     # chỉ có ngày, không có giờ: giữ giờ đăng chính xác đã có
             if p.get(k):
                 sets.append(f"{k}=?")
                 args.append(p[k])

@@ -287,6 +287,14 @@ def save_channel_posts(account_key: str, posts: list[dict], followers: int = -1,
 
 
 @mcp.tool()
+def save_daily_stats(account_key: str, rows: list[dict], source: str = "browser") -> dict:
+    """Ghi số liệu KÊNH theo NHIỀU NGÀY (đọc từ TikTok Studio / Meta Business Suite...).
+    rows: [{"day": "YYYY-MM-DD", "metrics": {"views": .., "reach": .., "likes": .., "comments": .., "shares": ..,
+    "profile_views": .., "engagements": .., "follows": ..}}]. Số TRONG NGÀY (không cộng dồn). Không ghi hôm nay."""
+    return _req("POST", "/api/stats/daily", json={"account_key": account_key, "rows": rows, "source": source})
+
+
+@mcp.tool()
 def get_stats(days: int = 30, metric: str = "", account_key: str = "", brand_id: str = "") -> list:
     """Số liệu kênh theo ngày (để phân tích xu hướng)."""
     return _req("GET", "/api/stats", params=_clean({"days": days, "metric": metric, "account_key": account_key,

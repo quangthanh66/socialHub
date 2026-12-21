@@ -4,10 +4,9 @@ Chạy tay: .venv\\Scripts\\python.exe -m app.setup_cli
 """
 import getpass
 import re
-import shutil
 
 from . import auth
-from .config import ACCOUNTS_FILE, BASE_DIR, slug, write_accounts_raw
+from .config import BASE_DIR, read_accounts_raw, slug, write_accounts_raw
 from .db import execute, now_iso, one
 
 CHANNELS = ["facebook", "instagram", "tiktok", "youtube"]
@@ -24,12 +23,14 @@ def yes(prompt, default=False):
 
 
 def setup_projects():
-    if ACCOUNTS_FILE.exists():
-        print("Đã có danh sách dự án (config/accounts.yaml) — giữ nguyên.")
+    if read_accounts_raw()["brands"]:
+        print("Đã có danh sách dự án — giữ nguyên.")
         return
     print("\n--- DỰ ÁN ---")
     if yes("Dùng dữ liệu DEMO để chạy thử? (dùng thật thì chọn N)", False):
-        shutil.copy(BASE_DIR / "config" / "accounts.demo.yaml", ACCOUNTS_FILE)
+        import yaml
+        demo = yaml.safe_load((BASE_DIR / "config" / "accounts.demo.yaml").read_text(encoding="utf-8")) or {}
+        write_accounts_raw({"brands": demo.get("brands") or []})
         print("Đã bật dữ liệu demo.")
         return
     names = [x.strip() for x in ask("Tên các dự án, cách nhau dấu phẩy (bỏ trống = thêm sau trên web)").split(",")
@@ -147,4 +148,4 @@ if __name__ == "__main__":
     setup_projects()
     setup_password()
     setup_update_token()
-    setup_team()
+    print("\nTài khoản: mở hub trên trình duyệt và bấm Đăng ký. Tài khoản đầu tiên là quản trị hệ thống.")

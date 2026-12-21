@@ -1,7 +1,8 @@
 """Người dùng & quyền.
 
-- Chưa ai có mật khẩu: không cần đăng nhập; mỗi người chọn "Tôi là..." trên trình duyệt (gửi header X-Actor).
-- Có ít nhất 1 thành viên đặt mật khẩu: bắt đăng nhập (cookie phiên). Vai trò: manager (quản lý) | staff (nhân viên).
+- Bắt buộc đăng nhập bằng tài khoản (email + mật khẩu, xem accounts.py). Mỗi phiên đang mở 1 workspace:
+  chỉ thấy các dự án của workspace đó. Vai trò trong workspace: owner/member (làm được mọi việc của workspace,
+  tương đương "manager" cũ) | viewer (chỉ xem). Quản trị hệ thống (is_admin): cài đặt máy chủ, sao lưu, nhật ký.
 - Claude gọi API bằng token (header X-SocialHub-Token):
     * token chung (api_token, xem ở Cài đặt) cho Claude Desktop/Code;
     * token tạm cho mỗi lần chạy yêu cầu, bị khóa vào đúng dự án + yêu cầu đó.
@@ -17,6 +18,7 @@ from urllib.parse import unquote
 from fastapi import HTTPException, Request
 
 from .config import SITE_PASSWORD
+from . import accounts
 from .db import execute, kv_get, kv_set, one, query
 
 SESSION_COOKIE = "sh_session"
@@ -42,7 +44,7 @@ def check_password(pw, stored):
 
 
 def login_required():
-    return bool(one("SELECT id FROM members WHERE active=1 AND password_hash IS NOT NULL AND password_hash!=''"))
+    return True
 
 
 # ---------- mật khẩu chung (SITE_PASSWORD) ----------
@@ -116,23 +118,12 @@ def drop_run_token(t):
 
 # ---------- phiên ----------
 
-def create_session(member_id):
-    t = secrets.token_urlsafe(32)
-    exp = (datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)).isoformat()
-    execute("INSERT INTO sessions(token, member_id, expires_at) VALUES (?,?,?)", (t, member_id, exp))
-    execute("DELETE FROM sessions WHERE expires_at < ?", (datetime.now(timezone.utc).isoformat(),))
-    return t
+def create_session(uid, wid=None):
+    return accounts.create_session(uid, wid)
 
 
 def drop_session(t):
-    execute("DELETE FROM sessions WHERE token=?", (t,))
-
-
-def _member_by_session(t):
-    if not t:
-        return None
-    return one("SELECT m.* FROM sessions s JOIN members m ON m.id=s.member_id "
-               "WHERE s.token=? AND s.expires_at > ? AND m.active=1", (t, datetime.now(timezone.utc).isoformat()))
+    accounts.drop_session(t)
 
 
 # ---------- xác định người gọi ----------
@@ -152,18 +143,19 @@ def resolve(request: Request):
         return None
     if not gate_ok(request):
         return None
-    if login_required():
-        m = _member_by_session(request.cookies.get(SESSION_COOKIE))
-        if not m:
-            return None
-        return {"name": m["name"], "role": m["role"], "brands": m["brands"] or "*", "kind": "member",
-                "id": m["id"], "run": None}
-    # chế độ không đăng nhập: ai cũng là quản lý, tên lấy từ "Tôi là..."
-    return {"name": actor_hdr or "Ẩn danh", "role": "manager", "brands": "*", "kind": "open", "run": None}
+    sess = accounts.session(request.cookies.get(SESSION_COOKIE))
+    if not sess:
+        return None
+    wid = sess["workspace_id"]
+    role = sess["ws_role"]
+    return {"name": sess["name"], "role": "viewer" if role == "viewer" else "manager", "kind": "user",
+            "id": sess["id"], "email": sess["email"], "ws": wid, "ws_role": role, "is_admin": bool(sess["is_admin"]),
+            "verified": bool(sess["email_verified"]), "token": sess["token"],
+            "allowed": accounts.workspace_brand_ids(wid) if wid else [], "run": None}
 
 
 def user(request: Request):
-    return getattr(request.state, "user", None) or {"name": "?", "role": "staff", "brands": "*", "run": None}
+    return getattr(request.state, "user", None) or {"name": "?", "role": "viewer", "allowed": [], "run": None}
 
 
 def actor(request: Request):
@@ -175,8 +167,25 @@ def is_claude(request: Request):
 
 
 def require_manager(request: Request):
+    """Làm việc trong workspace (chủ / thành viên). Người "chỉ xem" bị chặn."""
     if user(request)["role"] != "manager":
-        raise HTTPException(403, "Chỉ quản lý mới làm được việc này")
+        raise HTTPException(403, "Bạn chỉ có quyền xem trong workspace này")
+
+
+def require_admin(request: Request):
+    """Việc của máy chủ (sao lưu, cập nhật, nhật ký, cài đặt hệ thống): chỉ quản trị hệ thống."""
+    if not user(request).get("is_admin"):
+        raise HTTPException(403, "Chỉ quản trị hệ thống mới làm được việc này")
+
+
+def require_owner(request: Request):
+    u = user(request)
+    if u.get("ws_role") != "owner":
+        raise HTTPException(403, "Chỉ chủ workspace mới làm được việc này")
+
+
+def current_ws(request: Request):
+    return user(request).get("ws")
 
 
 def allowed_brands(request: Request):
@@ -184,6 +193,8 @@ def allowed_brands(request: Request):
     u = user(request)
     if u.get("run"):
         return {u["run"]["brand_id"]}
+    if "allowed" in u:
+        return set(u["allowed"] or [])
     b = (u.get("brands") or "*").strip()
     return None if b == "*" else {x.strip() for x in b.split(",") if x.strip()}
 
@@ -200,9 +211,12 @@ def run_request_id(request: Request):
     return run["request_id"] if run else None
 
 
-def members(brand_id=None, active_only=True):
-    rows = query("SELECT id, name, skills, brands, role, active, (password_hash IS NOT NULL AND password_hash!='') "
-                 "has_password FROM members" + (" WHERE active=1" if active_only else "") + " ORDER BY name")
-    if brand_id:
-        rows = [m for m in rows if (m["brands"] or "*") == "*" or brand_id in [x.strip() for x in m["brands"].split(",")]]
-    return rows
+def members(brand_id=None, active_only=True, wid=None):
+    """Người trong workspace (của dự án brand_id, hoặc workspace wid): tên dùng để giao việc."""
+    if brand_id and not wid:
+        wid = accounts.project_workspace(brand_id)
+    if not wid:
+        return []
+    return [{"id": m["id"], "name": m["name"], "email": m["email"], "role": m["role"], "skills": "", "brands": "*",
+             "active": 1 if m["status"] == "active" else 0}
+            for m in accounts.workspace_members(wid) if not active_only or m["status"] == "active"]
