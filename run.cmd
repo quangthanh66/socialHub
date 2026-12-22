@@ -77,8 +77,15 @@ if "%~1"=="--setup-only" (
     exit /b 0
 )
 
+:: Lay IP mang LAN de in san link cho nhan vien mo tren trinh duyet
+set "LAN_IP="
+for /f "usebackq delims=" %%I in (`powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } | Select-Object -First 1 -ExpandProperty IPAddress)" 2^>nul`) do set "LAN_IP=%%I"
+
 echo.
-echo [OK] Dang mo SocialHub tai: http://localhost:8800
+echo [OK] SocialHub dang chay:
+echo      - Tren may chu nay   : http://localhost:8800
+if not "!LAN_IP!"=="" echo      - Cho team trong LAN : http://!LAN_IP!:8800
+echo      - Cho team tu xa     : chay run_public.cmd de lay link HTTPS mien phi
 echo      Nhan Ctrl+C de dung server.
 echo.
 set SOCIALHUB_SUPERVISED=1

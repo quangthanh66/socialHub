@@ -15,7 +15,11 @@ DATA_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "socialhub.db"
 ACCOUNTS_FILE = BASE_DIR / "config" / "accounts.yaml"
 
-HOST = os.getenv("HOST", "127.0.0.1")
+# Chế độ nội bộ (1 = mặc định để team công ty dùng chung toàn bộ dự án, ẩn thanh toán/credit/workspace;
+# đặt INTERNAL_MODE=0 trong .env khi mở bán SaaS cho khách ngoài)
+INTERNAL_MODE = os.getenv("INTERNAL_MODE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+HOST = os.getenv("HOST", "0.0.0.0" if INTERNAL_MODE else "127.0.0.1")
 PORT = int(os.getenv("PORT", "8800"))
 # Mật khẩu chung để vào tool (bỏ trống = không hỏi). Ai biết mật khẩu là vào được, rồi chọn "Tôi là..."
 SITE_PASSWORD = os.getenv("SITE_PASSWORD", "").strip()
@@ -24,10 +28,6 @@ META_GRAPH_VERSION = os.getenv("META_GRAPH_VERSION", "v23.0")
 STATS_INTERVAL_MINUTES = int(os.getenv("STATS_INTERVAL_MINUTES", "60"))
 # Tài khoản nhập số liệu tay/qua Claude: quá số ngày này chưa cập nhật thì dashboard nhắc
 STALE_STATS_DAYS = int(os.getenv("STALE_STATS_DAYS", "2"))
-
-# Chế độ nội bộ (1 = mặc định để team công ty dùng chung toàn bộ dự án, ẩn thanh toán/credit/workspace;
-# đặt INTERNAL_MODE=0 trong .env khi mở bán SaaS cho khách ngoài)
-INTERNAL_MODE = os.getenv("INTERNAL_MODE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 PLATFORMS = ["facebook", "instagram", "youtube", "tiktok", "demo"]
 

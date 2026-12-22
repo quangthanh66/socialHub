@@ -190,29 +190,48 @@ def get_content(content_id: int) -> dict:
 @mcp.tool()
 def create_content(title: str, brand_id: str, account_key: str = "", planned_at: str = "", brief: str = "",
                    caption: str = "", campaign_id: int = 0, assignee: str = "", status: str = "idea",
-                   checklist: list = None, request_id: int = 0, format: str = "") -> dict:
+                   checklist: list = None, request_id: int = 0, format: str = "",
+                   hook: str = "", script: str = "", hashtags: list = None, cta: str = "") -> dict:
     """Thêm bài vào lịch. planned_at 'YYYY-MM-DDTHH:MM' (giờ VN). status: idea, drafting, review.
     format (định dạng bài, nên luôn điền để sau này so sánh hiệu quả): video_ngan (Reels/Shorts/TikTok), video, carousel, anh, chu, link, live, story, khac.
+    hook, script, hashtags, cta: tự đồng bộ vào 2 nút Nội dung / Đăng trên giao diện.
     checklist ví dụ ["Ảnh thật tại quán", "Nhạc từ thư viện nền tảng"]."""
     body = _clean({"title": title, "account_key": account_key, "planned_at": planned_at, "brief": brief,
                    "caption": caption, "assignee": assignee, "status": status, "brand_id": brand_id,
-                   "campaign_id": campaign_id, "request_id": request_id, "format": format})
+                   "campaign_id": campaign_id, "request_id": request_id, "format": format,
+                   "hook": hook, "script": script, "cta": cta})
     if checklist:
         body["checklist"] = checklist
+    if hashtags:
+        body["hashtags"] = hashtags
     return _req("POST", "/api/contents", json=body)
 
 
 @mcp.tool()
 def update_content(content_id: int, title: str = "", planned_at: str = "", brief: str = "", caption: str = "",
                    assignee: str = "", status: str = "", account_key: str = "", checklist: list = None,
-                   format: str = "") -> dict:
+                   format: str = "", hook: str = "", script: str = "", hashtags: list = None, cta: str = "") -> dict:
     """Cập nhật bài. Chỉ truyền trường cần đổi. status: idea, drafting, review, changes (không được ready/posted).
+    hook, script, hashtags, cta: tự đồng bộ vào 2 nút Nội dung / Đăng trên giao diện.
     format: video_ngan (Reels/Shorts/TikTok), video, carousel, anh, chu, link, live, story, khac."""
     body = _clean({"title": title, "planned_at": planned_at, "brief": brief, "caption": caption,
-                   "assignee": assignee, "status": status, "account_key": account_key, "format": format})
+                   "assignee": assignee, "status": status, "account_key": account_key, "format": format,
+                   "hook": hook, "script": script, "cta": cta})
     if checklist is not None:
         body["checklist"] = checklist
+    if hashtags is not None:
+        body["hashtags"] = hashtags
     return _req("PATCH", f"/api/contents/{content_id}", json=body)
+
+
+@mcp.tool()
+def attach_media(brand_id: str, local_path: str, kind: str = "", title: str = "",
+                 content_id: int = 0, task_id: int = 0, request_id: int = 0) -> dict:
+    """Gắn file video (.mp4/.mov/.webm) hoặc giọng đọc (.mp3/.wav/.m4a) đã tạo xong trên máy chủ vào bài/việc/yêu cầu
+    để nhân viên xem trực tiếp trên trình duyệt (chỉ gọi khi file video/audio đã tạo xong thật trên ổ đĩa)."""
+    return _req("POST", "/api/media/attach", json=_clean({
+        "brand_id": brand_id, "local_path": local_path, "kind": kind, "title": title,
+        "content_id": content_id, "task_id": task_id, "request_id": request_id}))
 
 
 @mcp.tool()

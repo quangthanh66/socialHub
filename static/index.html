@@ -212,6 +212,13 @@
   .prog { margin-top:12px; } .prog .bar { margin-top:5px; } .rq.st-done { border-left-color:var(--ok); } .rq.st-processing,.rq.st-pending { border-left-color:var(--info); }
   .rq .txt { white-space:pre-wrap; font-weight:500; margin-top:6px; font-size:14.5px; }
   .res { background:linear-gradient(180deg,#f8f9ff,#f4f6fd); border:1px solid #e8ebf7; border-radius:11px; padding:12px 14px; margin-top:12px; font-size:13px; }
+  .chat-u { background:linear-gradient(135deg,#eef2ff,#f5f3ff); border:1px solid #ddd6fe; border-radius:12px; padding:10px 14px; margin-top:8px; }
+  .chat-ai { background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:12px 14px; margin-top:10px; font-size:13.5px; }
+  .chat-media { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; margin-top:12px; }
+  .chat-mcard { background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:10px; }
+  .chat-mcard video { width:100%; max-height:360px; border-radius:8px; background:#000; display:block; }
+  .chat-pills { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .chat-pill { display:inline-flex; align-items:center; gap:6px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:4px 8px; font-size:12px; }
   .fu { border-left:3px solid #d8d2ff; padding-left:12px; margin-top:12px; }
   .spin { display:inline-block; width:12px; height:12px; border:2px solid #c9d3f5; border-top-color:var(--acc); border-radius:50%; animation:sp 1s linear infinite; vertical-align:-1px; margin-right:4px; }
   @keyframes sp { to { transform:rotate(360deg); } }
@@ -305,6 +312,7 @@
   <div class="lbl">Luồng làm việc</div>
   <nav id="nav">
     <button data-tab="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>Tổng quan</button>
+    <button data-tab="requests"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Yêu cầu & Chat AI<span class="n hidden" id="nReq" title="Cần bổ sung thông tin"></span></button>
     <button data-tab="project"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>1. Dự án & Kênh</button>
     <button data-tab="contents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>2. Phân tích & Lịch</button>
     <button data-tab="works"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z"/><path d="M19 17l.7 2.3L22 20l-2.3.7L19 23l-.7-2.3L16 20l2.3-.7z"/></svg>3. Sản xuất AI<span class="n hidden" id="nWorks" title="Chờ duyệt"></span></button>
@@ -314,7 +322,6 @@
     <nav id="navAdv" style="margin-top:4px">
       <button data-tab="my"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Việc của tôi<span class="n hidden" id="nMy"></span></button>
       <button data-tab="tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>Công việc (Kanban)</button>
-      <button data-tab="requests"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Claude CLI (nội bộ)<span class="n hidden" id="nReq" title="Cần bổ sung thông tin"></span></button>
     </nav>
   </details>
   <div id="channels"></div>
@@ -364,32 +371,35 @@
     <div class="card" style="margin-top:16px"><h3>Follower theo kênh (30 ngày)</h3><div class="chart-box"><canvas id="chartFollowers"></canvas></div></div>
   </section>
 
-  <!-- YÊU CẦU -->
+  <!-- YÊU CẦU & CHAT CLAUDE -->
   <section id="tab-requests" class="hidden">
     <div class="card">
-      <h3>Gửi yêu cầu cho Claude</h3>
-      <div class="row small" id="tplList" style="margin-bottom:8px"></div>
-      <textarea id="rqText" style="min-height:110px" placeholder="Ví dụ: Lên kế hoạch nội dung 2 tuần tới cho chương trình Noel. Mỗi kênh 3 bài/tuần, TikTok ưu tiên video ngắn."></textarea>
-      <div class="row" style="margin-top:10px">
-        <select id="rqKind" class="auto">
-          <option value="plan">Lập kế hoạch / giao việc</option>
-          <option value="report">Báo cáo & phân tích</option>
-          <option value="free">Việc lẻ / hỏi đáp</option>
-        </select>
-        <label class="auto small" style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="rqPreview"> Xem trước kế hoạch, chưa tạo</label>
-        <button class="b p auto" id="rqSend">Gửi cho Claude</button>
-        <button class="b auto" id="rqSaveTpl">Lưu thành mẫu</button>
+      <div class="row" style="align-items:center;margin-bottom:8px">
+        <h3 style="margin:0">💬 Chat & Yêu cầu với Claude Core</h3>
         <span class="small mute" id="rqHint"></span>
       </div>
+      <div class="small mute" style="margin-bottom:8px">Nhập yêu cầu để hỏi đáp, thêm/sửa task, lên lịch hoặc viết kịch bản — Claude xử lý trên máy chủ và trả kết quả (văn bản hoặc video đã tạo xong) ngay tại đây.</div>
+      <div class="row small" id="tplList" style="margin-bottom:8px"></div>
+      <textarea id="rqText" style="min-height:96px" placeholder="Nhập yêu cầu cho Claude (Ctrl+Enter để gửi)… Ví dụ: Thêm task viết kịch bản video TikTok 30s giới thiệu sản phẩm mới cho ngày mai, hoặc lên lịch tuần tới."></textarea>
+      <div class="row" style="margin-top:10px">
+        <select id="rqKind" class="auto">
+          <option value="free">💬 Chat / Xử lý & thêm task nhanh</option>
+          <option value="plan">📅 Lập kế hoạch / tạo lịch nhiều bài</option>
+          <option value="report">📊 Báo cáo & phân tích</option>
+        </select>
+        <label class="auto small" style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="rqPreview"> Xem trước kế hoạch, chưa tạo</label>
+        <button class="b p auto" id="rqSend">Gửi Claude ↵</button>
+        <button class="b auto" id="rqSaveTpl">Lưu mẫu</button>
+      </div>
     </div>
-    <div class="row" style="margin:16px 0 8px">
-      <select id="rqFilter" class="auto"><option value="">Tất cả yêu cầu</option><option value="plan">Kế hoạch</option><option value="report">Báo cáo</option><option value="item">Nhờ làm việc/bài</option><option value="free">Việc lẻ</option></select>
+    <div class="row" style="margin:14px 0 8px">
+      <select id="rqFilter" class="auto"><option value="">Tất cả hội thoại & yêu cầu</option><option value="free">Chat / Việc lẻ</option><option value="plan">Kế hoạch</option><option value="item">Nhờ làm việc/bài</option><option value="report">Báo cáo</option></select>
       <span></span>
     </div>
     <div id="rqList"></div>
-    <div class="card" style="margin-top:16px">
-      <h3>Yêu cầu định kỳ</h3>
-      <p class="small mute" style="margin-top:0">Claude tự chạy theo lịch, ví dụ 8:00 thứ Hai "Lên kế hoạch tuần", ngày 1 hằng tháng "Báo cáo tháng".</p>
+    <details class="card" style="margin-top:16px">
+      <summary style="cursor:pointer;font-weight:600">⏰ Yêu cầu định kỳ tự động (tùy chọn)</summary>
+      <p class="small mute" style="margin-top:8px">Claude tự chạy theo lịch, ví dụ 8:00 thứ Hai "Lên kế hoạch tuần", ngày 1 hằng tháng "Báo cáo tháng".</p>
       <div id="schList"></div>
       <div class="row" style="margin-top:10px">
         <input id="schTitle" placeholder="Tên (vd Báo cáo tuần)">
@@ -401,7 +411,7 @@
       </div>
       <textarea id="schText" style="margin-top:8px;min-height:60px" placeholder="Nội dung yêu cầu Claude chạy định kỳ"></textarea>
       <button class="b" id="schAdd" style="margin-top:8px">Thêm lịch</button>
-    </div>
+    </details>
   </section>
 
   <!-- CÔNG VIỆC -->
@@ -982,26 +992,37 @@ function reqCard(r){
   const made = [r.campaigns_count && `${r.campaigns_count} chiến dịch`, r.tasks_count && `${r.tasks_count} việc`, r.contents_count && `${r.contents_count} bài`].filter(Boolean).join(' · ');
   const target = r.kind==='item' ? `<span class="chip">${r.target_type==='task'?'Việc':'Bài'}: ${esc(r.target_title||('#'+r.target_id))}</span>` : '';
   const total = r.tasks_count + r.contents_count;
+  const mediaHtml = (r.media && r.media.length) ? `<div class="chat-media">${r.media.map(m => `<div class="chat-mcard">
+      <div class="row" style="margin-bottom:6px;align-items:center"><b class="small">${m.kind==='video'?'🎬':'🎙️'} ${esc(m.title || m.filename)}</b><span></span><a class="b sm auto" href="${esc(m.download_url)}" download>⬇ Tải</a></div>
+      ${m.kind==='video' ? `<video controls preload="metadata" src="${esc(m.url)}"></video>` : `<audio controls src="${esc(m.url)}" style="width:100%"></audio>`}
+      ${(m.content_id || m.task_id) ? `<div class="row" style="margin-top:6px;gap:6px"><button type="button" class="b sm auto" onclick="openFlowPopup('${m.content_id?'content':'task'}',${m.content_id||m.task_id},'content')">📝 Nội dung</button><button type="button" class="b sm auto" onclick="openFlowPopup('${m.content_id?'content':'task'}',${m.content_id||m.task_id},'publish')">🚀 Đăng</button><span></span></div>` : ''}
+    </div>`).join('')}</div>` : '';
+  const itemsHtml = (r.created_items && r.created_items.length) ? `<div class="chat-pills">${r.created_items.map(it => `<span class="chat-pill">
+      <span>${it.type==='content'?'📄':'✅'} <b>${esc(it.title)}</b></span>
+      <button type="button" class="b sm auto" onclick="openFlowPopup('${it.type}',${it.id},'content')">Nội dung</button>
+      <button type="button" class="b sm auto" onclick="openFlowPopup('${it.type}',${it.id},'publish')">Đăng</button>
+    </span>`).join('')}</div>` : '';
   return `<div class="card rq st-${needOpen?'need_info':busy?'processing':r.status}" id="rq${r.id}"><div class="row" style="flex-wrap:nowrap;align-items:flex-start">
-      <div><span class="small mute">#${r.id} · ${fmtTs(r.created_at)} · ${esc(r.requested_by||'')}${r.cost_usd?` · ~$${r.cost_usd.toFixed(3)}`:''}</span>
-        <div>${chip(r.kind, RQK, 'claude')}${r.preview?chip('p',{p:r.preview==2?'Đã áp dụng':'Xem trước'},'warn'):''}${target}</div><div class="txt">${esc(r.text)}</div></div>
+      <div><span class="small mute">#${r.id} · ${fmtTs(r.created_at)} · <b>${esc(r.requested_by||'')}</b>${r.cost_usd?` · ~$${r.cost_usd.toFixed(3)}`:''}</span>
+        <div>${chip(r.kind, RQK, 'claude')}${r.preview?chip('p',{p:r.preview==2?'Đã áp dụng':'Xem trước'},'warn'):''}${target}</div></div>
       <div class="auto">${statusChip(r)}</div></div>
+    <div class="chat-u"><div class="txt" style="margin-top:0">${esc(r.text)}</div></div>
     ${flowSteps(r, busy)}
     ${qaHtml(r)}
-    ${r.status==='need_info' ? askBox(r, esc(r.requested_by||'bạn')) : r.result ? `<div class="res md">${md(r.result)}</div>` : (r.status==='processing' ? '<div class="res mute"><span class="spin"></span>Claude đang đọc thông tin dự án và phân tích yêu cầu… thường mất 1–5 phút. Nếu thiếu thông tin, Claude sẽ hỏi lại ở đây.</div>' : '')}
-    ${r.followups.map(f => `<div class="fu"><span class="small mute">Góp ý #${f.id} · ${esc(f.requested_by||'')} · ${fmtTs(f.created_at)}</span> ${statusChip(f)}<div class="pre">${esc(f.text)}</div>${qaHtml(f)}
-      ${f.status==='need_info' ? askBox(f, esc(f.requested_by||'bạn')) : f.result ? `<div class="res md">${md(f.result)}</div>` : ''}</div>`).join('')}
+    ${r.status==='need_info' ? askBox(r, esc(r.requested_by||'bạn')) : r.result ? `<div class="chat-ai"><div class="small mute" style="margin-bottom:4px">✦ <b>Claude Core</b></div><div class="md">${md(r.result)}</div>${mediaHtml}${itemsHtml}</div>` : (r.status==='processing' ? '<div class="res mute"><span class="spin"></span>Claude đang đọc thông tin dự án và xử lý yêu cầu… thường mất 15 giây – 3 phút. Nếu thiếu thông tin, Claude sẽ hỏi lại ở đây.</div>' : (mediaHtml || itemsHtml ? `<div class="chat-ai">${mediaHtml}${itemsHtml}</div>` : ''))}
+    ${r.followups.map(f => `<div class="fu"><span class="small mute">Tiếp nối #${f.id} · <b>${esc(f.requested_by||'')}</b> · ${fmtTs(f.created_at)}</span> ${statusChip(f)}<div class="chat-u"><div class="pre">${esc(f.text)}</div></div>${qaHtml(f)}
+      ${f.status==='need_info' ? askBox(f, esc(f.requested_by||'bạn')) : f.result ? `<div class="chat-ai"><div class="small mute" style="margin-bottom:4px">✦ <b>Claude Core</b></div><div class="md">${md(f.result)}</div></div>` : ''}</div>`).join('')}
     ${total ? `<div class="prog small"><b>Tiến độ:</b> việc xong ${r.tasks_done}/${r.tasks_count} · bài đã duyệt ${r.contents_ready}/${r.contents_count} · đã đăng ${r.contents_done}/${r.contents_count}
       <div class="bar"><i style="width:${Math.round((r.progress||0)*100)}%"></i></div></div>` : ''}
     <div class="row" style="margin-top:10px">${made ? `<span class="small auto"><b>Đã tạo:</b> ${made}</span>` : ''}
       ${r.first_planned ? `<button class="b sm auto" onclick="gotoWeek('${r.first_planned.slice(0,10)}')">Xem trên lịch</button>` : ''}
       ${r.tasks_count ? `<button class="b sm auto" onclick="gotoTasks(${r.id})">Xem công việc</button>` : ''}
-      ${r.kind==='item' && r.target_id ? `<button class="b sm auto" onclick="${r.target_type==='task'?'openTask':'openContent'}(${r.target_id})">Mở ${r.target_type==='task'?'việc':'bài'}</button>` : ''}
+      ${r.kind==='item' && r.target_id ? `<button class="b sm auto" onclick="openFlowPopup('${r.target_type}',${r.target_id},'content')">📝 Nội dung</button><button class="b sm auto" onclick="openFlowPopup('${r.target_type}',${r.target_id},'publish')">🚀 Đăng</button>` : ''}
       ${r.preview==1 && r.status==='done' && !busy && !needOpen ? `<button class="b sm ok auto" onclick="applyReq(${r.id})">Áp dụng kế hoạch này</button>` : ''}
       ${['error','pending'].includes(r.status) && !busy ? `<button class="b sm auto" onclick="retryReq(${r.id})">Thử lại</button>` : ''}
       ${made && !busy ? `<button class="b sm auto" onclick="undoReq(${r.id})">Hoàn tác</button>` : ''}
       ${!busy ? `<button class="b sm auto danger" onclick="delReq(${r.id})">Xóa</button>` : ''}<span></span></div>
-    ${r.status==='done' && !busy && !needOpen && r.kind!=='report' ? `<div class="row" style="margin-top:8px"><input id="fb${r.id}" placeholder="Góp ý để Claude sửa (vd: dời bài TikTok sang 24/12, giao Chi thay Bình)…"><button class="b sm p auto" onclick="sendFeedback(${r.id})">Gửi góp ý</button></div>` : ''}
+    ${r.status==='done' && !busy && !needOpen && r.kind!=='report' ? `<div class="row" style="margin-top:8px"><input id="fb${r.id}" placeholder="Nhắn tiếp trong luồng này (vd: sửa lại hook, đổi giờ đăng, tạo thêm task…)"><button class="b sm p auto" onclick="sendFeedback(${r.id})">Gửi tiếp</button></div>` : ''}
     ${r.kind==='report' && r.result ? `<div class="row" style="margin-top:8px"><button class="b sm auto" onclick="copyText(${r.id})">Sao chép báo cáo</button><button class="b sm auto" onclick="printReport(${r.id})">In / lưu PDF</button><span></span></div>` : ''}
   </div>`;
 }
@@ -1013,6 +1034,7 @@ $('#rqSend').onclick = async () => { const text = $('#rqText').value.trim(); if 
   $('#rqSend').disabled = true;
   try { await sendRequest({brand_id: BRAND, text, kind: $('#rqKind').value, preview: $('#rqPreview').checked && $('#rqKind').value==='plan'});
     $('#rqText').value = ''; $('#rqPreview').checked = false; loadRequests(); syncNow(); } catch(e){ toast(e.message); } finally { $('#rqSend').disabled = false; } };
+$('#rqText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#rqSend').click(); } });
 $('#rqFilter').onchange = loadRequests;
 function useTpl(id){ const t = TPLS.find(x => x.id===id); if (!t) return; $('#rqText').value = t.text; $('#rqKind').value = t.kind==='item'?'free':t.kind; $('#rqText').focus(); toast('Sửa các chỗ [ ] rồi gửi'); }
 $('#rqSaveTpl').onclick = async () => { const text = $('#rqText').value.trim(); if (!text) return toast('Gõ nội dung trước');
@@ -2358,8 +2380,8 @@ async function openFlowPopup(type, id, mode){
       const vSide = `<div class="fl-vside"><div class="flhd" style="margin-top:10px"><label>🎬 Xem trước video</label></div>
         ${vLatest
           ? `<video controls src="/api/media/assets/${vLatest.asset_id}" style="width:100%;max-height:520px;border-radius:12px;background:#000"></video>
-             <div class="row" style="margin-top:8px;gap:6px"><a class="b sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video</a>${mgr ? `<button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">✨ Tạo lại</button>` : ''}<span></span></div>`
-          : `<div class="fl-vblank"><div class="small">Chưa có video</div>${mgr ? `<button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">🎬 Tạo video</button>` : ''}</div>`}</div>`;
+             <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap"><a class="b sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video</a>${mgr ? `<button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">✨ Tạo lại</button><button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button>` : ''}<span></span></div>`
+          : `<div class="fl-vblank"><div class="small">Chưa có video</div>${mgr ? `<div class="row" style="gap:6px;justify-content:center"><button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">🎬 Tạo video</button><button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button></div>` : ''}</div>`}</div>`;
       h += `<div class="fl-vsplit"><div>${bodyL}</div>${vSide}</div>`;
     } else {
       h += bodyL;
@@ -2373,11 +2395,12 @@ async function openFlowPopup(type, id, mode){
     const widRef = st.work ? st.work.id : null;
 
     h += `<div class="card" style="margin-top:12px;padding:12px"><div class="flhd" style="margin-top:0"><label>🎬 Video & 🎙️ Giọng đọc</label>
-      <div class="flacts">${mgr ? `<button type="button" class="b sm auto" onclick="openMediaComposer({kind:'voice'${widRef ? `,work_id:${widRef}` : ''}})">🎙️ ${aLatest ? 'AI tạo lại giọng' : 'Tạo giọng đọc'}</button>
-        <button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">🎬 ${vLatest ? 'AI tạo lại video' : 'Tạo video'}</button>` : ''}</div></div>`;
+      <div class="flacts">${mgr ? `<button type="button" class="b sm auto" onclick="flPickMedia('')">⬆ Tải video/audio</button>
+        <button type="button" class="b sm auto" onclick="openMediaComposer({kind:'voice'${widRef ? `,work_id:${widRef}` : ''}})">🎙️ ${aLatest ? 'Tạo lại giọng' : 'Tạo giọng'}</button>
+        <button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">🎬 ${vLatest ? 'Tạo lại video' : 'Tạo video'}</button>` : ''}</div></div>`;
     if (vLatest) h += `<video controls src="/api/media/assets/${vLatest.asset_id}" style="width:100%;max-height:360px;border-radius:8px;background:#000;margin-top:6px"></video>
       <div class="row" style="margin-top:8px;gap:8px"><a class="b p sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video (.mp4)</a>${st.gdrive_connected && mgr ? `<button type="button" class="b sm auto" onclick="gdriveExportMedia('${st.brand_id}',${vLatest.asset_id})">☁️ Lưu lên Drive</button>` : ''}<span></span></div>`;
-    else h += `<div class="small mute" style="margin-top:4px">Chưa có file video AI. Bấm "🎬 Tạo video" để báo giá credit & tạo, hoặc dùng video bạn tự quay.</div>`;
+    else h += `<div class="small mute" style="margin-top:4px">Chưa có file video. Bấm "🎬 Tạo video" hoặc "⬆ Tải video/audio" để gắn file đã tạo xong cho cả team xem.</div>`;
     if (aLatest) h += `<audio controls src="/api/media/assets/${aLatest.asset_id}" style="width:100%;margin-top:8px"></audio>
       <div class="row" style="margin-top:4px;gap:8px"><a class="b sm auto" href="/api/media/assets/${aLatest.asset_id}?download=1" download>⬇ Tải giọng đọc (.mp3)</a><span></span></div>`;
     h += `</div>`;
@@ -2433,6 +2456,27 @@ async function flRegen(field, askNote){
     toast('✨ AI đã tạo lại xong!');
     openFlowPopup(FL_ST.item_type, FL_ST.item_id, FL_MODE);
   } catch(e){ toast(e.message); if (busy) busy.classList.add('hidden'); }
+}
+async function flPickMedia(kind){
+  if (!FL_ST) return;
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = kind === 'video' ? 'video/mp4,video/webm,video/quicktime,.mp4,.mov,.webm' : 'video/*,audio/*,.mp4,.mov,.webm,.mp3,.wav,.m4a';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    const busy = $('#flBusy');
+    if (busy) { busy.innerHTML = '<span class="spin"></span>Đang tải file media lên…'; busy.classList.remove('hidden'); }
+    try {
+      const fd = new FormData();
+      fd.append('file', f);
+      if (kind) fd.append('kind', kind);
+      FL_ST = await api(`/api/flow/${FL_ST.item_type}/${FL_ST.item_id}/upload-media`, {method: 'POST', body: fd});
+      toast('✓ Đã gắn file media thành công!');
+      openFlowPopup(FL_ST.item_type, FL_ST.item_id, FL_MODE);
+    } catch(e){ toast(e.message); if (busy) busy.classList.add('hidden'); }
+  };
+  inp.click();
 }
 async function flCompletePost(){
   if (!FL_ST) return;

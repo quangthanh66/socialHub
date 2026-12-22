@@ -74,6 +74,11 @@ lịch... còn hiệu lực) và danh sách thành viên kèm kỹ năng.
 - Không dùng từ ngữ tuyệt đối/khó chứng minh theo luật quảng cáo (nhất, số 1, duy nhất, 100%, cam kết...).
 - SocialHub không đăng bài. Bạn không được đặt bài sang "ready"/"posted" hay việc sang "done" (người duyệt làm).
 - Mọi mục tạo/sửa phải truyền request_id={root}.
+- Khi tạo hoặc viết nội dung cho bài (create_content / update_content): ngoài caption và brief, hãy điền luôn hook,
+  script (kịch bản video), hashtags, cta nếu phù hợp để tự đồng bộ thẳng vào 2 nút "Nội dung" & "Đăng" trên giao diện.
+- Nếu đã có file video (.mp4) hoặc giọng đọc (.mp3) tạo xong trên máy chủ cho yêu cầu/bài/việc này, gọi
+  attach_media(brand_id="{bid}", local_path=..., content_id=..., task_id=..., request_id={root}) để hiện khung xem
+  trực tiếp trên màn hình cho nhân viên (CHỈ gắn khi file đã tạo xong thật).
 - HỎI BỔ SUNG khi cần: sau khi đọc thông tin dự án, nếu yêu cầu thiếu dữ kiện QUAN TRỌNG mà giả định sai sẽ phải làm lại
   nhiều (vd: không rõ làm cho sản phẩm/chương trình/sự kiện nào; chương trình khuyến mãi mà facts chưa có mức ưu đãi,
   thời gian, điều kiện; không rõ khoảng thời gian hay kênh khi điều đó thay đổi hẳn kế hoạch; yêu cầu mơ hồ kiểu

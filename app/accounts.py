@@ -175,12 +175,17 @@ def fix_orphan_projects():
 
 
 def is_internal(wid):
-    """Workspace chính (của chủ tool). Các chức năng còn chạy bằng tài khoản Claude của máy chủ (Yêu cầu cho Claude,
-    đồng bộ bằng Chrome máy chủ) chỉ mở cho workspace này, tới khi chuyển sang Claude API."""
+    """Workspace chính (của chủ tool). Ở chế độ INTERNAL_MODE=1 mọi dự án đều là nội bộ."""
+    from .config import INTERNAL_MODE
+    if INTERNAL_MODE:
+        return True
     return bool(wid) and wid == kv_get("legacy_workspace_id")
 
 
 def internal_brand_ids():
+    from .config import INTERNAL_MODE
+    if INTERNAL_MODE:
+        return {r["id"] for r in query("SELECT id FROM projects")}
     wid = kv_get("legacy_workspace_id")
     return set(workspace_brand_ids(wid)) if wid else set()
 

@@ -44,10 +44,13 @@ Có thể làm tay bằng 3 lệnh bên dưới, **hoặc mở Claude Code trên
 - Sau khi sửa `.env`, đóng cửa sổ `run.cmd` và mở lại để áp dụng.
 
 ## 4. Vào sử dụng
-1. Mở `http://localhost:8800` (hoặc link `https://*.trycloudflare.com` nếu chạy `run_public.cmd`).
+1. Khi chạy `run.cmd`, màn hình sẽ in sẵn cả 2 link:
+   - Trên máy chủ: `http://localhost:8800`
+   - Cho nhân viên trong cùng Wi-Fi/LAN: `http://<IP-máy-chủ>:8800` (mặc định đã bật sẵn `HOST=0.0.0.0`)
+   - Nếu có nhân viên làm từ xa: chạy `run_public.cmd` để lấy link `https://*.trycloudflare.com` miễn phí.
 2. **Tài khoản đầu tiên đăng ký** sẽ tự động là **Quản trị hệ thống**.
 3. Các nhân viên khác tự bấm **Đăng ký** là vào làm chung toàn bộ dự án/kênh ngay, không cần mời workspace.
-4. *(Tùy chọn mở trong mạng LAN công ty)*: sửa `HOST=0.0.0.0` trong `.env` rồi khởi động lại `run.cmd` để máy khác trong cùng Wi-Fi/LAN mở qua `http://<IP-máy-chủ>:8800`.
+4. Vào tab **💬 Yêu cầu & Chat AI** ngay trên menu chính để chat trực tiếp với Claude Core (hỏi đáp, thêm/sửa task, lên lịch, viết kịch bản — kết quả văn bản & video đã tạo xong hiện trực tiếp trên màn hình).
 
 ## 5. Cập nhật khi có tính năng mới từ GitHub
 ```cmd

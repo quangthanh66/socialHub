@@ -99,6 +99,11 @@ def ensure_schema():
         return
     with tx() as c:
         c.executescript(SCHEMA)
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(media_jobs)").fetchall()}
+        if "task_id" not in cols:
+            c.execute("ALTER TABLE media_jobs ADD COLUMN task_id INTEGER")
+        if "request_id" not in cols:
+            c.execute("ALTER TABLE media_jobs ADD COLUMN request_id INTEGER")
     _schema_done = True
 
 
@@ -754,9 +759,9 @@ def _set_progress(job_id, text):
     execute("UPDATE media_jobs SET progress=?, updated_at=? WHERE id=?", (text, now_iso(), job_id))
 
 
-def _save_asset(wid, brand_id, job_id, ver, kind, data_bytes, duration_sec):
-    ext = "mp3" if kind == "voice" else "mp4"
-    mime = "audio/mpeg" if kind == "voice" else "video/mp4"
+def _save_asset(wid, brand_id, job_id, ver, kind, data_bytes, duration_sec, ext=None, mime=None):
+    ext = (ext or ("mp3" if kind == "voice" else "mp4")).lstrip(".").lower()
+    mime = mime or ("audio/mpeg" if kind == "voice" else "video/mp4")
     ws_dir = MEDIA_DIR / str(wid)
     ws_dir.mkdir(parents=True, exist_ok=True)
     fname = f"media_{job_id}_v{ver}.{ext}"
@@ -771,6 +776,97 @@ def _save_asset(wid, brand_id, job_id, ver, kind, data_bytes, duration_sec):
         (wid, brand_id, job_id, ver, kind, fname, rel, mime, len(data_bytes), float(duration_sec or 0), exp, now_iso()),
     )
     return aid, full
+
+
+ATTACH_EXT_MAP = {
+    ".mp4": ("video", "video/mp4"),
+    ".mov": ("video", "video/quicktime"),
+    ".webm": ("video", "video/webm"),
+    ".mkv": ("video", "video/x-matroska"),
+    ".mp3": ("voice", "audio/mpeg"),
+    ".wav": ("voice", "audio/wav"),
+    ".m4a": ("voice", "audio/mp4"),
+    ".ogg": ("voice", "audio/ogg"),
+}
+MAX_ATTACH_BYTES = int(os.getenv("MAX_MEDIA_UPLOAD_MB", "500")) * 1024 * 1024
+
+
+def attach_file_bytes(wid, brand_id, data_bytes, filename, kind="", title="", content_id=None,
+                      task_id=None, work_id=None, request_id=None, who="Claude", source="attach"):
+    """Gắn file video (.mp4/.mov/.webm) hoặc giọng đọc (.mp3/.wav/.m4a) đã tạo xong vào task/bài/yêu cầu."""
+    ensure_schema()
+    if not data_bytes:
+        raise MediaError("File media rỗng.")
+    if len(data_bytes) > MAX_ATTACH_BYTES:
+        raise MediaError(f"File media vượt quá giới hạn {MAX_ATTACH_BYTES // (1024 * 1024)} MB.")
+    ext = Path(filename or "").suffix.lower()
+    if ext not in ATTACH_EXT_MAP:
+        raise MediaError("Chỉ hỗ trợ file video (.mp4, .mov, .webm, .mkv) hoặc âm thanh (.mp3, .wav, .m4a, .ogg).")
+    auto_kind, mime = ATTACH_EXT_MAP[ext]
+    kind = kind if kind in ("video", "voice") else auto_kind
+    ttl = (title or Path(filename).stem or ("Video" if kind == "video" else "Giọng đọc"))[:120]
+
+    # Tìm media_jobs cùng loại gắn với content_id / task_id / work_id để thêm phiên bản mới (hoặc tạo job mới)
+    job = None
+    if content_id:
+        job = one("SELECT * FROM media_jobs WHERE brand_id=? AND kind=? AND content_id=? ORDER BY id DESC LIMIT 1",
+                  (brand_id, kind, content_id))
+    if not job and task_id:
+        job = one("SELECT * FROM media_jobs WHERE brand_id=? AND kind=? AND task_id=? ORDER BY id DESC LIMIT 1",
+                  (brand_id, kind, task_id))
+    if not job and work_id:
+        job = one("SELECT * FROM media_jobs WHERE brand_id=? AND kind=? AND work_id=? ORDER BY id DESC LIMIT 1",
+                  (brand_id, kind, work_id))
+
+    now = now_iso()
+    if job:
+        jid = job["id"]
+        vs = json.loads(job["versions"] or "[]")
+        ver = (vs[-1]["n"] + 1) if vs else 1
+    else:
+        vs = []
+        ver = 1
+        cfg = {"source": source, "original_filename": Path(filename).name[:120]}
+        jid = execute(
+            "INSERT INTO media_jobs(workspace_id, brand_id, work_id, content_id, task_id, request_id, kind, title, "
+            "script_text, scenes_json, config_json, status, versions, created_by, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (wid, brand_id, work_id, content_id, task_id, request_id, kind, ttl, "", "[]",
+             json.dumps(cfg, ensure_ascii=False), "review", "[]", who, now, now),
+        )
+
+    aid, _ = _save_asset(wid, brand_id, jid, ver, kind, data_bytes, 0, ext=ext, mime=mime)
+    vs.append({
+        "n": ver,
+        "asset_id": aid,
+        "duration_sec": 0,
+        "credits": 0,
+        "is_free_redo": False,
+        "cost_usd": 0.0,
+        "feedback": "",
+        "config": {"source": source, "original_filename": Path(filename).name[:120]},
+        "created_at": now,
+        "created_by": who,
+    })
+    execute(
+        "UPDATE media_jobs SET status='review', versions=?, "
+        "content_id=COALESCE(content_id, ?), task_id=COALESCE(task_id, ?), "
+        "work_id=COALESCE(work_id, ?), request_id=COALESCE(request_id, ?), updated_at=? WHERE id=?",
+        (json.dumps(vs, ensure_ascii=False), content_id, task_id, work_id, request_id, now, jid),
+    )
+    log("INFO", f"Đã gắn {kind} '{Path(filename).name}' -> media_job #{jid} (asset #{aid}) bởi {who}")
+    return {
+        "ok": True,
+        "job_id": jid,
+        "asset_id": aid,
+        "version": ver,
+        "kind": kind,
+        "title": ttl,
+        "filename": f"media_{jid}_v{ver}{ext}",
+        "size_bytes": len(data_bytes),
+        "url": f"/api/media/assets/{aid}",
+        "download_url": f"/api/media/assets/{aid}?download=1",
+    }
 
 
 def asset_path(asset):

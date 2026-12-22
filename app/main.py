@@ -1847,6 +1847,12 @@ def update_task(request: Request, tid: int, body: TaskIn):
     _log_changes("task", old, data, actor(request))
     if data.get("status") == "done" and old["status"] != "done":
         _sync_content_from_tasks(old.get("content_id") if "content_id" not in data else data["content_id"])
+    if data.get("result"):
+        _sync_flow_work_from_item(
+            request, "task", tid, old["brand_id"], data.get("title") or old["title"],
+            caption=data.get("result"), notes=data.get("description") or old.get("description") or "",
+            content_id=old.get("content_id"), who=actor(request),
+        )
     return get_task(request, tid)
 
 
@@ -1898,6 +1904,10 @@ class ContentIn(BaseModel):
     link: Optional[str] = None
     checklist: Optional[list] = None     # [{"text": "...", "done": false}]
     format: Optional[str] = None         # định dạng bài: video_ngan, carousel, anh... (xem posts.FORMATS)
+    hook: Optional[str] = None           # tự đồng bộ vào 2 nút Nội dung / Đăng
+    script: Optional[str] = None         # kịch bản video (tự đồng bộ vào nút Nội dung)
+    hashtags: Optional[list[str]] = None
+    cta: Optional[str] = None
 
 
 def _warnings(x):
@@ -1995,6 +2005,12 @@ def create_content(request: Request, body: ContentIn):
          _check_dt(body.planned_at), status, body.post_url, body.link, _check_checklist(body.checklist), _fmt(body.format),
          _claude_request_id(request, body.request_id), now_iso(), now_iso()))
     record("content", xid, bid, actor(request), "create", body.title.strip())
+    if any(v for v in (body.caption, body.hook, body.script, body.hashtags, body.cta)):
+        _sync_flow_work_from_item(
+            request, "content", xid, bid, body.title.strip(),
+            caption=body.caption, brief=body.brief, hook=body.hook, script=body.script,
+            hashtags=body.hashtags, cta=body.cta, fmt=body.format, who=actor(request),
+        )
     return get_content(request, xid)
 
 
@@ -2002,6 +2018,7 @@ def create_content(request: Request, body: ContentIn):
 def update_content(request: Request, xid: int, body: ContentIn):
     old = _get("contents", xid, request)
     data = body.model_dump(exclude_unset=True)
+    flow_extra = {k: data.pop(k) for k in ("hook", "script", "hashtags", "cta") if k in data}
     for k in ("request_id", "brand_id"):
         data.pop(k, None)
     if "planned_at" in data:
@@ -2045,6 +2062,14 @@ def update_content(request: Request, xid: int, body: ContentIn):
         posts_mod.set_format("content", xid, data["format"])
     if data.get("status") == "posted" and old["status"] != "posted":
         _sync_tasks_from_content(old, who)
+    if flow_extra or ("caption" in data and data.get("caption") is not None) or ("brief" in data and data.get("brief") is not None):
+        _sync_flow_work_from_item(
+            request, "content", xid, old["brand_id"], data.get("title") or old["title"],
+            caption=data.get("caption"), brief=data.get("brief"),
+            hook=flow_extra.get("hook"), script=flow_extra.get("script"),
+            hashtags=flow_extra.get("hashtags"), cta=flow_extra.get("cta"),
+            fmt=data.get("format") or old.get("format"), who=who,
+        )
     return get_content(request, xid)
 
 
@@ -2526,6 +2551,55 @@ class RequestIn(BaseModel):
     result: Optional[str] = None
 
 
+def _req_media(root, target_type=None, target_id=None):
+    """Lấy danh sách video/giọng đọc ĐÃ TẠO XONG gắn với yêu cầu (hoặc bài/việc thuộc yêu cầu)."""
+    media.ensure_schema()
+    cids = [x["id"] for x in query(f"SELECT id FROM contents WHERE request_id=? AND {ND}", (root,))]
+    tids = [x["id"] for x in query(f"SELECT id FROM tasks WHERE request_id=? AND {ND}", (root,))]
+    if target_type == "content" and target_id and target_id not in cids:
+        cids.append(target_id)
+    if target_type == "task" and target_id and target_id not in tids:
+        tids.append(target_id)
+    conds, params = ["request_id=?"], [root]
+    if cids:
+        conds.append(f"content_id IN ({','.join('?' * len(cids))})")
+        params.extend(cids)
+    if tids:
+        conds.append(f"task_id IN ({','.join('?' * len(tids))})")
+        params.extend(tids)
+    jobs = query(f"SELECT id, kind, title, content_id, task_id, versions FROM media_jobs WHERE {' OR '.join(conds)} ORDER BY id DESC LIMIT 20", params)
+    out, seen = [], set()
+    for j in jobs:
+        vs = json.loads(j["versions"] or "[]")
+        if not vs:
+            continue
+        last = vs[-1]
+        aid = last.get("asset_id")
+        if not aid or aid in seen:
+            continue
+        a = one("SELECT * FROM media_assets WHERE id=?", (aid,))
+        if not a:
+            continue
+        p = media.asset_path(a)
+        if not p or not p.exists():
+            continue
+        seen.add(aid)
+        out.append({
+            "asset_id": aid,
+            "job_id": j["id"],
+            "kind": j["kind"],
+            "title": j["title"],
+            "filename": a["filename"],
+            "mime": a["mime"],
+            "content_id": j["content_id"],
+            "task_id": j["task_id"],
+            "url": f"/api/media/assets/{aid}",
+            "download_url": f"/api/media/assets/{aid}?download=1",
+            "created_at": last.get("created_at") or a["created_at"],
+        })
+    return out
+
+
 def _req_counts(rows):
     for r in rows:
         root = r["id"]
@@ -2546,6 +2620,13 @@ def _req_counts(rows):
             table = ITEM_TABLE.get(r["target_type"])
             t = table and one(f"SELECT * FROM {table} WHERE id=?", (r["target_id"],))
             r["target_title"] = t and (t.get("title") or t.get("name"))
+        r["media"] = _req_media(root, r.get("target_type"), r.get("target_id"))
+        created = []
+        for c in query(f"SELECT id, title, status, planned_at FROM contents WHERE request_id=? AND {ND} ORDER BY id DESC LIMIT 10", (root,)):
+            created.append({"type": "content", **c})
+        for t in query(f"SELECT id, title, status, due_date FROM tasks WHERE request_id=? AND {ND} ORDER BY id DESC LIMIT 10", (root,)):
+            created.append({"type": "task", **t})
+        r["created_items"] = created[:12]
     return rows
 
 
@@ -4734,6 +4815,9 @@ def _flow_load(request, item_type, item_id):
     if c:
         m_conds.append("content_id=?")
         m_params.append(c["id"])
+    if item_type == "task":
+        m_conds.append("task_id=?")
+        m_params.append(item_id)
     mjs = [_media_out(m, full=True) for m in query(f"SELECT * FROM media_jobs WHERE {' OR '.join(m_conds)} ORDER BY id DESC LIMIT 20", m_params)] if m_conds else []
     txt_hint = ((item["title"] or "") + " " + (item.get("description") or item.get("brief") or "")).lower()
     fmt = (c.get("format") if c else "") or ""
@@ -4867,6 +4951,134 @@ def regen_flow_field(request: Request, item_type: str, item_id: int, body: Regen
 
 class CompletePostIn(BaseModel):
     post_url: str = ""
+
+
+def _sync_flow_work_from_item(request, item_type, item_id, brand_id, title, caption=None, brief=None,
+                              hook=None, script=None, hashtags=None, cta=None, notes=None,
+                              fmt=None, content_id=None, who="Claude"):
+    """Đồng bộ nội dung Claude / API ghi vào contents hoặc tasks sang ai_works để 2 nút Nội dung / Đăng luôn đủ dữ liệu."""
+    ai.ensure_schema()
+    cid = item_id if item_type == "content" else content_id
+    tid = item_id if item_type == "task" else None
+    w = _find_flow_work(item_type, item_id, cid)
+    # Nếu chưa có ai_works và không phải Claude cũng không truyền hook/script/hashtags/cta thì không tạo thừa
+    has_struct = any(v for v in (hook, script, hashtags, cta))
+    if not w and not is_claude(request) and not has_struct:
+        return
+    kind = (w["kind"] if w else (_FMT_KIND.get(fmt or "") or ("video" if script else "caption")))
+    vs = json.loads(w["versions"] or "[]") if w else []
+    base = dict((vs[-1].get("data") if vs else None) or {
+        "title": title, "hook": "", "script": [], "slides": [],
+        "caption": "", "hashtags": [], "comments": [], "cta": "", "notes": "",
+    })
+    if title:
+        base["title"] = title
+    if caption is not None:
+        base["caption"] = caption
+    if hook is not None:
+        base["hook"] = hook
+    if script is not None:
+        if isinstance(script, str):
+            base["script"] = [{"seconds": 5, "visual": "", "voiceover": script.strip(), "on_screen_text": ""}] if script.strip() else []
+        elif isinstance(script, list):
+            base["script"] = script
+    if hashtags is not None:
+        base["hashtags"] = hashtags
+    if cta is not None:
+        base["cta"] = cta
+    if notes is not None or brief is not None:
+        base["notes"] = notes if notes is not None else brief
+    clean = ai.clean_work(base, kind)
+    now = now_iso()
+    if w:
+        if vs:
+            vs[-1]["data"] = clean
+            vs[-1]["edited_by"] = who
+        else:
+            vs.append({"n": 1, "data": clean, "feedback": "", "created_at": now, "created_by": who})
+        execute("UPDATE ai_works SET kind=?, title=?, versions=?, updated_at=? WHERE id=?",
+                (kind, (title or w["title"])[:120], json.dumps(vs, ensure_ascii=False), now, w["id"]))
+    else:
+        ws = accounts.project_workspace(brand_id) or auth.current_ws(request)
+        execute(
+            "INSERT INTO ai_works(workspace_id, brand_id, content_id, task_id, kind, length, title, request, status, versions, created_by, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (ws, brand_id, cid, tid, kind, "medium", (title or "Nội dung")[:120], (brief or notes or title or "")[:4000],
+             "review", json.dumps([{"n": 1, "data": clean, "feedback": "", "created_at": now, "created_by": who}], ensure_ascii=False),
+             who, now, now),
+        )
+
+
+class MediaAttachIn(BaseModel):
+    brand_id: str
+    local_path: str
+    kind: str = ""
+    title: str = ""
+    content_id: Optional[int] = None
+    task_id: Optional[int] = None
+    work_id: Optional[int] = None
+    request_id: Optional[int] = None
+
+
+@app.post("/api/media/attach")
+def attach_local_media(request: Request, body: MediaAttachIn):
+    """Cầu nối cho Claude Core (MCP attach_media) gắn file video/giọng đọc đã tạo xong trên máy chủ vào UI."""
+    if not INTERNAL_MODE and not is_claude(request):
+        raise HTTPException(403, "Chỉ dùng trong chế độ nội bộ hoặc qua MCP Claude trên máy chủ")
+    check_brand(request, body.brand_id)
+    from pathlib import Path
+    p = Path((body.local_path or "").strip()).expanduser()
+    if not p.is_file():
+        raise HTTPException(400, f"Không tìm thấy file trên máy chủ: {body.local_path}")
+    if p.stat().st_size > media.MAX_ATTACH_BYTES:
+        raise HTTPException(400, "File media quá lớn")
+    ws = accounts.project_workspace(body.brand_id) or auth.current_ws(request)
+    rid = _claude_request_id(request, body.request_id)
+    cid = body.content_id or None
+    tid = body.task_id or None
+    wid_ = body.work_id or None
+    if tid and not cid:
+        t_row = one("SELECT content_id FROM tasks WHERE id=?", (tid,))
+        if t_row and t_row.get("content_id"):
+            cid = t_row["content_id"]
+    if not wid_:
+        w_row = _find_flow_work("content", cid, cid) if cid else (_find_flow_work("task", tid, None) if tid else None)
+        if w_row:
+            wid_ = w_row["id"]
+    try:
+        res = media.attach_file_bytes(
+            ws, body.brand_id, p.read_bytes(), p.name, kind=body.kind, title=body.title,
+            content_id=cid, task_id=tid, work_id=wid_, request_id=rid, who=actor(request), source="mcp_server",
+        )
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+    target_type = "content" if cid else ("task" if tid else "brand")
+    target_id = cid or tid or 0
+    record(target_type, target_id, body.brand_id, actor(request), "comment", f"Đã gắn {res['kind']} ({p.name}) lên giao diện")
+    return res
+
+
+@app.post("/api/flow/{item_type}/{item_id}/upload-media")
+async def upload_flow_media(request: Request, item_type: str, item_id: int,
+                            file: UploadFile = File(...), kind: str = Form("")):
+    """Nhân viên tải trực tiếp file video (.mp4) hoặc giọng đọc (.mp3) gắn vào Nội dung / Đăng."""
+    require_manager(request)
+    st = _flow_load(request, item_type, item_id)
+    data = await file.read()
+    ws = accounts.project_workspace(st["brand_id"]) or auth.current_ws(request)
+    cid = st["content"]["id"] if st["content"] else None
+    tid = item_id if item_type == "task" else None
+    wid_ = st["work"]["id"] if st["work"] else None
+    rid = (st["item"] or {}).get("request_id") or ((st["content"] or {}).get("request_id"))
+    try:
+        res = media.attach_file_bytes(
+            ws, st["brand_id"], data, file.filename or "video.mp4", kind=kind, title=st["title"],
+            content_id=cid, task_id=tid, work_id=wid_, request_id=rid, who=actor(request), source="upload",
+        )
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+    record(item_type, item_id, st["brand_id"], actor(request), "comment", f"Đã tải lên {res['kind']}: {file.filename}")
+    return _flow_load(request, item_type, item_id)
 
 
 @app.post("/api/flow/{item_type}/{item_id}/complete-post")
