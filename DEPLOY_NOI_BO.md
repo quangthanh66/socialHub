@@ -34,8 +34,8 @@ Có thể làm tay bằng 3 lệnh bên dưới, **hoặc mở Claude Code trên
 4. Tự khởi động SocialHub tại `http://localhost:8800` (tự bật lại nếu crash).
 
 ## 3. Tận dụng Claude + Voice GPU local có sẵn trên máy chủ (KHÔNG cần API key)
-- **Claude:** chỉ cần máy chủ đã đăng nhập sẵn lệnh `claude` (Claude Code). Mọi nút AI trên web (*AI tạo lại từng field*, *AI tạo toàn bộ nội dung*, *Phân tích & gợi ý lịch*, *Tạo dự án bằng AI*) tự động chạy qua `claude` trên máy, **không cần `ANTHROPIC_API_KEY`**.
-- **Voice GPU local (tùy chọn):** mở file `.env`, bỏ dấu `#` và điền địa chỉ server TTS local trên máy, ví dụ:
+- **Claude Core tự động xử lý trọn gói:** chỉ cần máy chủ đã đăng nhập sẵn lệnh `claude` (Claude Code). Ở chế độ nội bộ (`INTERNAL_MODE=1`), Claude Core tự động được phép dùng các công cụ/script/MCP đã cài sẵn trên máy chủ (Voice GPU, Google Flow, ffmpeg…) để tự làm trọn gói khi nhân viên ra lệnh từ tab **💬 Yêu cầu & Chat AI**, tự gắn video/audio thành phẩm (`attach_media`) và báo cáo ngay trên giao diện — **không cần `ANTHROPIC_API_KEY`**.
+- **Voice GPU local (tùy chọn cho nút Tạo giọng trên UI):** mở file `.env`, bỏ dấu `#` và điền địa chỉ server TTS local trên máy, ví dụ:
   ```env
   LOCAL_VOICE_URL=http://127.0.0.1:8001/v1/audio/speech
   ```

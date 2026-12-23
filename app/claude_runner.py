@@ -20,7 +20,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from . import auth
-from .config import BASE_DIR, DATA_DIR, PORT, get_brand
+from .config import BASE_DIR, DATA_DIR, INTERNAL_MODE, PORT, get_brand
 from .db import execute, log, now_iso, one, query
 
 CLAUDE_CMD = os.getenv("CLAUDE_CMD", "claude")
@@ -28,6 +28,14 @@ CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "")            # bỏ trống = model m
 CLAUDE_TIMEOUT = int(os.getenv("CLAUDE_TIMEOUT_SECONDS", "900"))
 MAX_ITEMS = int(os.getenv("CLAUDE_MAX_ITEMS", "40"))
 DAILY_LIMIT = int(os.getenv("CLAUDE_DAILY_LIMIT", "60"))  # số lần chạy tối đa mỗi ngày (0 = không giới hạn)
+# Ở chế độ nội bộ (INTERNAL_MODE=1): mặc định cho phép Claude Core dùng tool/script trên máy chủ
+# (Voice GPU, Google Flow, ffmpeg, MCP khác...) để xử lý trọn gói khi nhân viên ra lệnh từ UI.
+# Đặt CLAUDE_ALLOW_LOCAL_TOOLS=0 trong .env để khóa chỉ dùng MCP SocialHub.
+_allow_local_env = os.getenv("CLAUDE_ALLOW_LOCAL_TOOLS", "").strip().lower()
+CLAUDE_ALLOW_LOCAL_TOOLS = (
+    INTERNAL_MODE if _allow_local_env == ""
+    else _allow_local_env not in ("0", "false", "no", "off")
+)
 
 _q = queue.Queue()
 _started = False
@@ -68,9 +76,7 @@ lịch... còn hiệu lực) và danh sách thành viên kèm kỹ năng.
   chỗ trống dạng [cần chốt: ...].
 - Nếu phần quy tắc thương hiệu còn trống: chỉ viết brief/khung caption, đánh dấu [cần thông tin thương hiệu].
 - Giao việc (assignee) CHỈ cho thành viên có trong danh sách, theo kỹ năng, cân khối lượng việc (list_members).
-- Dự án có thể có tài nguyên (list_project_files, read_project_file): đọc file hướng dẫn trong đó (vd mục "Cách sản
-  xuất nội dung") để giao việc đúng người, đúng công cụ. Bạn đang chạy trên máy chủ: KHÔNG sản xuất/chạy code; việc
-  sản xuất giao cho nhân viên (ghi rõ cách làm, file nào trong tài nguyên vào mô tả việc).
+- {exec_rule}
 - Không dùng từ ngữ tuyệt đối/khó chứng minh theo luật quảng cáo (nhất, số 1, duy nhất, 100%, cam kết...).
 - SocialHub không đăng bài. Bạn không được đặt bài sang "ready"/"posted" hay việc sang "done" (người duyệt làm).
 - Mọi mục tạo/sửa phải truyền request_id={root}.
@@ -153,8 +159,19 @@ rõ (tối đa 10). Trả lời/ghi kết quả trong summary.""",
 def build_prompt(req, brand):
     rid, root = req["id"], (req["parent_id"] or req["id"])
     kind = req["kind"] or "plan"
+    exec_rule = (
+        "Bạn đang chạy trên MÁY CHỦ NỘI BỘ và được phép chạy công cụ/script trên máy (Voice GPU, Google Flow, ffmpeg, "
+        "tài nguyên dự án, MCP đã cài sẵn...). Khi nhân viên ra lệnh sản xuất nội dung/giọng đọc/video hoặc chạy quy "
+        "trình trên máy chủ, hãy TỰ CHỦ ĐỘNG xử lý trọn gói, sau đó gọi attach_media(brand_id=\"{bid}\", "
+        "local_path=..., content_id=..., task_id=..., request_id={root}) để gắn file kết quả (.mp4/.mp3) lên UI cho "
+        "nhân viên xem trực tiếp, rồi báo cáo rõ ràng qua finish_request."
+    ).format(bid=req["brand_id"], root=root) if CLAUDE_ALLOW_LOCAL_TOOLS else (
+        "Dự án có thể có tài nguyên (list_project_files, read_project_file): đọc file hướng dẫn trong đó (vd mục "
+        "\"Cách sản xuất nội dung\") để giao việc đúng người, đúng công cụ. Bạn đang chạy trên máy chủ: KHÔNG sản "
+        "xuất/chạy code; việc sản xuất giao cho nhân viên (ghi rõ cách làm, file nào trong tài nguyên vào mô tả việc)."
+    )
     f = dict(now=_now_line(), name=brand["name"], bid=req["brand_id"], rid=rid, root=root, text=req["text"],
-             max_items=MAX_ITEMS, who=req["requested_by"] or "người dùng")
+             max_items=MAX_ITEMS, who=req["requested_by"] or "người dùng", exec_rule=exec_rule)
     head = COMMON.format(**f)
     if kind == "plan":
         body = KIND_PROMPTS["plan"].format(**f, preview_rule=(KIND_PROMPTS["plan_preview"] if req["preview"]
@@ -209,16 +226,25 @@ def process(rid):
     root = req["parent_id"] or req["id"]
     token = auth.new_run_token(req["brand_id"], root)
     env = {**os.environ, "SOCIALHUB_URL": f"http://127.0.0.1:{PORT}", "SOCIALHUB_TOKEN": token,
-           "SOCIALHUB_ACTOR": f"Claude (YC #{root})", "PYTHONIOENCODING": "utf-8",
-           "SOCIALHUB_ON_SERVER": "1"}
-    cmd = [exe, "-p", build_prompt(req, brand), "--output-format", "json", "--no-session-persistence",
-           "--strict-mcp-config", "--mcp-config", str(_mcp_config()),
-           "--tools", "", "--allowedTools", "mcp__socialhub", "--permission-mode", "dontAsk"]
+           "SOCIALHUB_ACTOR": f"Claude (YC #{root})", "PYTHONIOENCODING": "utf-8"}
+    if not CLAUDE_ALLOW_LOCAL_TOOLS:
+        env["SOCIALHUB_ON_SERVER"] = "1"
+    if CLAUDE_ALLOW_LOCAL_TOOLS:
+        # Chế độ nội bộ: cho phép Claude Core dùng đầy đủ công cụ local (Bash, Read/Write, MCP khác trên máy chủ)
+        # kết hợp MCP SocialHub để tự động xử lý trọn gói & gắn video/báo cáo về UI.
+        cmd = [exe, "-p", build_prompt(req, brand), "--output-format", "json", "--no-session-persistence",
+               "--mcp-config", str(_mcp_config()), "--dangerously-skip-permissions"]
+        run_cwd = str(BASE_DIR)
+    else:
+        cmd = [exe, "-p", build_prompt(req, brand), "--output-format", "json", "--no-session-persistence",
+               "--strict-mcp-config", "--mcp-config", str(_mcp_config()),
+               "--tools", "", "--allowedTools", "mcp__socialhub", "--permission-mode", "dontAsk"]
+        run_cwd = str(DATA_DIR)
     if CLAUDE_MODEL:
         cmd += ["--model", CLAUDE_MODEL]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
-                           timeout=CLAUDE_TIMEOUT, cwd=str(DATA_DIR), stdin=subprocess.DEVNULL)
+                           timeout=CLAUDE_TIMEOUT, cwd=run_cwd, stdin=subprocess.DEVNULL)
         out = {}
         try:
             out = json.loads(p.stdout or "{}")

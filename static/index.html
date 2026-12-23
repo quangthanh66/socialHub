@@ -2164,7 +2164,9 @@ async function openMediaComposer(opts){
   const caps = await ensureMediaCaps(), o = caps.options, kind = (opts && opts.kind) || 'video', wid = opts && opts.work_id;
   const opt = (map, sel) => Object.entries(map).map(([k, v]) => `<option value="${esc(k)}" ${k===sel?'selected':''}>${esc(typeof v === 'object' ? v.label : v)}</option>`).join('');
   const vOpts = (caps.voices || []).map(v => `<option value="${esc(v.id)}" data-prev="${esc(v.preview_url||'')}">${esc(v.name)}${v.accent ? ' (' + esc(v.accent) + ')' : ''}</option>`).join('');
-  let h = `<div class="small mute" style="margin-top:4px">${kind === 'voice' ? 'Tạo giọng đọc MP3 bằng ElevenLabs.' : 'Tạo video MP4 bằng Veo + giọng đọc ElevenLabs + ghép phụ đề/nhạc nền/logo.'} Mỗi mục đều có "Để tool chọn". Báo giá cập nhật ngay trước khi trừ credit.</div>`;
+  let h = `<div class="small mute" style="margin-top:4px">${isInternal()
+    ? (kind === 'voice' ? 'Tạo giọng đọc MP3 bằng hệ thống Voice trên máy chủ nội bộ.' : 'Tạo video MP4 + giọng đọc + ghép phụ đề/nhạc nền/logo trên máy chủ nội bộ.')
+    : (kind === 'voice' ? 'Tạo giọng đọc MP3 bằng ElevenLabs.' : 'Tạo video MP4 bằng Veo + giọng đọc ElevenLabs + ghép phụ đề/nhạc nền/logo.') + ' Mỗi mục đều có "Để tool chọn". Báo giá cập nhật ngay trước khi trừ credit.'}</div>`;
   if (!wid) h += `<label style="margin-top:10px">Tiêu đề</label><input id="mcTitle" placeholder="vd: Video giới thiệu sản phẩm mới">
     <label style="margin-top:8px">${kind === 'voice' ? 'Lời đọc' : 'Mô tả nội dung / lời đọc'}</label><textarea id="mcText" style="min-height:90px" oninput="refreshMediaQuote()" placeholder="Nhập lời đọc hoặc mô tả video…"></textarea>`;
   else h += `<div class="alert info" style="margin-top:10px">Tự lấy lời đọc, cảnh quay và CTA từ kịch bản #${wid}.</div>`;
@@ -2244,7 +2246,7 @@ async function openMediaJob(id, ver){
   }
   if (v) {
     const src = `/api/media/assets/${v.asset_id}`;
-    h += `<div class="sect"><h4>Bản ${v.n} (${v.duration_sec}s · ${v.is_free_redo ? 'miễn phí làm lại' : v.credits + ' credit'})</h4>
+    h += `<div class="sect"><h4>Bản ${v.n}${v.duration_sec ? ` (${v.duration_sec}s` + (isInternal() ? ')' : ` · ${v.is_free_redo ? 'miễn phí làm lại' : v.credits + ' credit'})`) : (isInternal() ? '' : ` (${v.is_free_redo ? 'miễn phí làm lại' : v.credits + ' credit'})`)}</h4>
       ${v.feedback ? `<div class="small mute" style="margin-bottom:6px">Góp ý: “${esc(v.feedback)}”</div>` : ''}
       ${j.kind === 'voice' ? `<audio controls src="${src}" style="width:100%"></audio>` : `<video controls src="${src}" style="width:100%;max-height:460px;border-radius:8px;background:#000"></video>`}
       <div class="row" style="margin-top:8px;gap:8px"><a class="b p sm auto" href="${src}?download=1" download>⬇ Tải về (${j.kind==='voice'?'.mp3':'.mp4'})</a>
@@ -2253,10 +2255,11 @@ async function openMediaJob(id, ver){
   }
   if (mgr && j.status === 'review' && j.redo_left > 0) {
     const rq = j.next_redo_quote || {};
+    const freeOrInt = isInternal() || rq.is_free_redo;
     h += `<div class="sect"><h4>Chưa ưng? Làm lại (còn ${j.redo_left} lần)</h4>
-      <div class="small" style="margin-bottom:6px">${rq.is_free_redo ? '✅ <b>Miễn phí (0 credit)</b> nếu giữ nguyên độ dài & chất lượng.' : `Chi phí làm lại: <b>${rq.total_credits || j.quote_credits} credit</b> (${esc(rq.reason || '')}).`}</div>
+      ${isInternal() ? '' : `<div class="small" style="margin-bottom:6px">${rq.is_free_redo ? '✅ <b>Miễn phí (0 credit)</b> nếu giữ nguyên độ dài & chất lượng.' : `Chi phí làm lại: <b>${rq.total_credits || j.quote_credits} credit</b> (${esc(rq.reason || '')}).`}</div>`}
       <textarea id="mdFb" style="min-height:65px" placeholder="Góp ý cho lần làm lại (vd: nhịp nhanh hơn, ánh sáng ấm hơn…)"></textarea>
-      <div class="row" style="margin-top:8px;gap:8px"><button class="b p sm auto" onclick="redoMediaJob(${id}, ${rq.is_free_redo ? 'true' : 'false'})">${rq.is_free_redo ? '↻ Làm lại miễn phí' : `↻ Báo giá & làm lại (${rq.total_credits || j.quote_credits} cr)`}</button><span></span></div></div>`;
+      <div class="row" style="margin-top:8px;gap:8px"><button class="b p sm auto" onclick="redoMediaJob(${id}, ${freeOrInt ? 'true' : 'false'})">${isInternal() ? '↻ Làm lại ngay' : (rq.is_free_redo ? '↻ Làm lại miễn phí' : `↻ Báo giá & làm lại (${rq.total_credits || j.quote_credits} cr)`)}</button><span></span></div></div>`;
   }
   if (j.script_text) h += `<div class="sect"><h4>Lời đọc / nội dung</h4><div class="small" style="white-space:pre-wrap">${esc(j.script_text)}</div></div>`;
   if (mgr && j.status !== 'running') h += `<div class="row" style="margin-top:12px"><span></span><button class="b sm auto danger" onclick="deleteMediaJob(${id})">Xóa</button></div>`;
@@ -2709,7 +2712,7 @@ async function boot(){
   await loadMeta();
   renderUser(); applyRole(); noticeBar(); loadCredit(); afterPayReturn();
   await syncNow();
-  showTab(location.hash.slice(1) || 'my');
+  showTab(location.hash.slice(1) || (isInternal() ? 'requests' : 'my'));
 }
 boot().catch(e => toast(e.message));
 // ---------------- tự đồng bộ ----------------
