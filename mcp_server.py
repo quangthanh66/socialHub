@@ -276,6 +276,34 @@ def ask_clarification(request_id: int, questions: str) -> dict:
     return _req("PATCH", f"/api/requests/{request_id}", json={"status": "need_info", "result": questions})
 
 
+@mcp.tool()
+def submit_video_proposal(request_id: int, proposal: str) -> dict:
+    """Gửi PHIẾU ĐỀ XUẤT SẢN XUẤT VIDEO cho nhân viên kiểm duyệt & xác nhận TRƯỚC KHI chạy tạo/edit video.
+    proposal (markdown) phải có đủ: (1) Kịch bản & thông tin chính, (2) Giọng đọc (Voice) đề xuất,
+    (3) Kiểu đồ họa/phong cách/tỷ lệ/thời lượng, (4) Ước tính mức tiêu hao credit/tài nguyên,
+    (5) Đánh giá video nguồn có sẵn đã đạt chuẩn chưa (nếu edit từ video có sẵn).
+    Gọi xong thì DỪNG NGAY, KHÔNG chạy tạo video và KHÔNG gọi finish_request — chờ nhân viên bấm Xác nhận."""
+    return _req("PATCH", f"/api/requests/{request_id}", json={"status": "awaiting_confirm", "result": proposal})
+
+
+@mcp.tool()
+def inspect_video(local_path: str) -> dict:
+    """Kiểm tra thông số kỹ thuật video có sẵn (độ phân giải, tỷ lệ khung hình, FPS, âm thanh, thời lượng)
+    và đánh giá xem video đã đạt chuẩn để edit/đăng chưa."""
+    return _req("POST", "/api/media/inspect", json={"local_path": local_path})
+
+
+@mcp.tool()
+def estimate_media_cost(kind: str = "video", duration: int = 30, quality: str = "standard",
+                        include_voice: bool = True, script_text: str = "") -> dict:
+    """Tính ước tính mức tiêu hao credit/tài nguyên cho video hoặc giọng đọc theo bảng định mức hệ thống."""
+    return _req("POST", "/api/media/quote", json={
+        "kind": kind,
+        "config": {"duration": duration, "quality": quality, "include_voice": include_voice},
+        "script_text": script_text,
+    })
+
+
 # ---- Số liệu & báo cáo ----
 
 @mcp.tool()

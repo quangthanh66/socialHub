@@ -2535,8 +2535,8 @@ def purge_old_trash():
 # Yêu cầu cho Claude
 # =====================================================================
 
-REQUEST_STATUS = ["pending", "processing", "need_info", "done", "error"]
-REQUEST_KINDS = ["plan", "item", "followup", "report", "free"]
+REQUEST_STATUS = ["pending", "processing", "need_info", "awaiting_confirm", "done", "error"]
+REQUEST_KINDS = ["plan", "item", "followup", "report", "free", "video"]
 
 
 class RequestIn(BaseModel):
@@ -2696,8 +2696,8 @@ def create_request(request: Request, body: RequestIn):
     if parent and one("SELECT id FROM requests WHERE (id=? OR parent_id=?) AND status IN ('pending','processing')",
                       (parent["id"], parent["id"])):
         raise HTTPException(400, "Yêu cầu này đang được xử lý, đợi xong rồi gửi góp ý tiếp")
-    if parent and one("SELECT id FROM requests WHERE (id=? OR parent_id=?) AND status='need_info'", (parent["id"], parent["id"])):
-        raise HTTPException(400, "Claude đang chờ bạn bổ sung thông tin cho yêu cầu này; trả lời câu hỏi trước")
+    if parent and one("SELECT id FROM requests WHERE (id=? OR parent_id=?) AND status IN ('need_info','awaiting_confirm')", (parent["id"], parent["id"])):
+        raise HTTPException(400, "Claude đang chờ bạn bổ sung thông tin hoặc xác nhận phương án cho yêu cầu này trước")
     rid = new_request(body.brand_id, text, kind, actor(request), body.target_type, body.target_id,
                       parent and parent["id"], bool(body.preview))
     return get_request(request, rid)
@@ -2721,6 +2721,10 @@ def update_request(request: Request, rid: int, body: RequestIn):
         if len(json.loads(r.get("qa") or "[]")) >= 3:
             raise HTTPException(400, "Đã hỏi bổ sung 3 lần; hãy tự giả định hợp lý, ghi rõ giả định và làm tiếp")
         log("INFO", f"Yêu cầu #{rid}: Claude cần {r['requested_by'] or 'người yêu cầu'} bổ sung thông tin")
+    elif data.get("status") == "awaiting_confirm":
+        if not (data.get("result") or "").strip():
+            raise HTTPException(400, "Ghi rõ phiếu đề xuất sản xuất để nhân viên xác nhận")
+        log("INFO", f"Yêu cầu #{rid}: Claude đã gửi phiếu đề xuất sản xuất, chờ {r['requested_by'] or 'nhân viên'} xác nhận")
     for k, v in data.items():
         execute(f"UPDATE requests SET {k}=?, updated_at=? WHERE id=?", (v, now_iso(), rid))
     return get_request(request, rid)
@@ -2730,25 +2734,80 @@ class AnswerIn(BaseModel):
     text: str
 
 
-@app.post("/api/requests/{rid}/answer")
-def answer_request(request: Request, rid: int, body: AnswerIn):
-    """Người yêu cầu trả lời câu hỏi bổ sung của Claude → Claude làm tiếp."""
+class ConfirmIn(BaseModel):
+    note: str = ""
+
+
+@app.post("/api/requests/upload-source")
+async def upload_request_source_video(request: Request, file: UploadFile = File(...)):
+    """Nhân viên đính kèm video có sẵn cần edit; tự soi chuẩn kỹ thuật (ffprobe) trả về ngay."""
+    require_manager(request)
+    data = await file.read()
+    try:
+        info = media.save_source_video(data, file.filename or "source.mp4")
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+    log("INFO", f"{actor(request)} đính kèm video nguồn '{info['filename']}' ({info['standards']['summary']})")
+    return info
+
+
+class InspectVideoIn(BaseModel):
+    local_path: str
+
+
+@app.post("/api/media/inspect")
+def inspect_local_video(request: Request, body: InspectVideoIn):
+    """MCP inspect_video: kiểm tra độ phân giải, tỷ lệ, FPS, âm thanh, thời lượng của video nguồn."""
+    if not INTERNAL_MODE and not is_claude(request):
+        raise HTTPException(403, "Chỉ dùng trong chế độ nội bộ hoặc qua MCP Claude trên máy chủ")
+    try:
+        return media.inspect_video_file(body.local_path)
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/requests/{rid}/confirm")
+def confirm_request_proposal(request: Request, rid: int, body: ConfirmIn):
+    """Nhân viên bấm Xác nhận phiếu đề xuất sản xuất -> Claude tiến hành chạy tạo/edit video thật."""
     if is_claude(request):
         raise HTTPException(403)
     r = one("SELECT * FROM requests WHERE id=?", (rid,))
     if not r:
         raise HTTPException(404)
     check_brand(request, r["brand_id"])
-    if r["status"] != "need_info":
-        raise HTTPException(400, "Yêu cầu này không chờ bổ sung")
-    text = (body.text or "").strip()
-    if not text:
-        raise HTTPException(400, "Nhập thông tin bổ sung")
+    if r["status"] != "awaiting_confirm":
+        raise HTTPException(400, "Yêu cầu này không ở trạng thái chờ xác nhận sản xuất")
+    note = (body.note or "").strip()[:2000]
     qa = json.loads(r.get("qa") or "[]")
-    qa.append({"q": r["result"] or "", "a": text[:3000], "by": actor(request), "at": now_iso()})
+    ans = "[ĐÃ XÁC NHẬN SẢN XUẤT]" + (f" Ghi chú thêm: {note}" if note else " Tiến hành sản xuất theo đúng phương án đề xuất ở trên.")
+    qa.append({"q": r["result"] or "", "a": ans, "by": actor(request), "at": now_iso(), "confirmed": True})
     execute("UPDATE requests SET qa=?, status='pending', result=NULL, updated_at=? WHERE id=?",
             (json.dumps(qa, ensure_ascii=False), now_iso(), rid))
-    log("INFO", f"Yêu cầu #{rid}: {actor(request)} đã bổ sung thông tin")
+    log("INFO", f"Yêu cầu #{rid}: {actor(request)} đã xác nhận phương án sản xuất -> bắt đầu chạy")
+    claude_runner.enqueue(rid)
+    return get_request(request, r["parent_id"] or rid)
+
+
+@app.post("/api/requests/{rid}/answer")
+def answer_request(request: Request, rid: int, body: AnswerIn):
+    """Người yêu cầu trả lời câu hỏi bổ sung (need_info) hoặc góp ý chỉnh sửa phương án (awaiting_confirm) → Claude làm tiếp."""
+    if is_claude(request):
+        raise HTTPException(403)
+    r = one("SELECT * FROM requests WHERE id=?", (rid,))
+    if not r:
+        raise HTTPException(404)
+    check_brand(request, r["brand_id"])
+    if r["status"] not in ("need_info", "awaiting_confirm"):
+        raise HTTPException(400, "Yêu cầu này không chờ bổ sung hoặc chỉnh sửa phương án")
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(400, "Nhập nội dung phản hồi")
+    qa = json.loads(r.get("qa") or "[]")
+    prefix = "[CHỈNH SỬA PHƯƠNG ÁN — CHƯA XÁC NHẬN] " if r["status"] == "awaiting_confirm" else ""
+    qa.append({"q": r["result"] or "", "a": (prefix + text)[:3000], "by": actor(request), "at": now_iso(), "confirmed": False})
+    execute("UPDATE requests SET qa=?, status='pending', result=NULL, updated_at=? WHERE id=?",
+            (json.dumps(qa, ensure_ascii=False), now_iso(), rid))
+    log("INFO", f"Yêu cầu #{rid}: {actor(request)} đã gửi {'chỉnh sửa phương án' if prefix else 'thông tin bổ sung'}")
     claude_runner.enqueue(rid)
     return get_request(request, r["parent_id"] or rid)
 
@@ -3416,7 +3475,7 @@ def sync_state(request: Request, brand_id: Optional[str] = None):
         "SELECT COUNT(*) v FROM campaigns WHERE deleted_at IS NULL", "SELECT MAX(id) v FROM facts", "SELECT MAX(day) v FROM stats"))
     params = []
     sc = _scope(request, brand_id, "r.brand_id", params)
-    need = query("SELECT r.id, r.parent_id, r.brand_id, r.requested_by FROM requests r WHERE r.status='need_info'" + sc, params)
+    need = query("SELECT r.id, r.parent_id, r.brand_id, r.requested_by, r.status FROM requests r WHERE r.status IN ('need_info','awaiting_confirm')" + sc, params)
     busy = one("SELECT COUNT(*) n FROM requests WHERE status IN ('pending','processing')")["n"]
     return {"stamp": stamp, "need_info": need, "busy": busy}
 

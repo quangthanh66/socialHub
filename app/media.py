@@ -212,6 +212,130 @@ def ffmpeg_path():
     return shutil.which("ffmpeg") or ""
 
 
+def ffprobe_path():
+    ff = ffmpeg_path()
+    if ff:
+        cand = Path(ff).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+        if cand.exists():
+            return str(cand)
+    return shutil.which("ffprobe") or ""
+
+
+def inspect_video_file(local_path):
+    """Soi thông số kỹ thuật video nguồn bằng ffprobe & đánh giá xem đã đạt chuẩn để edit/đăng chưa."""
+    p = Path((local_path or "").strip()).expanduser()
+    if not p.is_file():
+        raise MediaError(f"Không tìm thấy file video: {local_path}")
+    size_mb = round(p.stat().st_size / (1024 * 1024), 2)
+    info = {
+        "path": str(p.resolve()),
+        "filename": p.name,
+        "size_mb": size_mb,
+        "width": 0,
+        "height": 0,
+        "aspect_ratio": "",
+        "fps": 0.0,
+        "duration_sec": 0.0,
+        "video_codec": "",
+        "audio_codec": "",
+        "has_audio": False,
+        "bitrate_kbps": 0,
+        "ffprobe_used": False,
+    }
+    fp = ffprobe_path()
+    if fp:
+        try:
+            cmd = [fp, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(p)]
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+            if r.returncode == 0 and r.stdout.strip():
+                meta = json.loads(r.stdout)
+                info["ffprobe_used"] = True
+                fmt = meta.get("format") or {}
+                info["duration_sec"] = round(float(fmt.get("duration") or 0), 1)
+                if fmt.get("bit_rate"):
+                    info["bitrate_kbps"] = round(float(fmt["bit_rate"]) / 1000)
+                for st in meta.get("streams") or []:
+                    if st.get("codec_type") == "video" and not info["width"]:
+                        w, h = int(st.get("width") or 0), int(st.get("height") or 0)
+                        info["width"], info["height"] = w, h
+                        info["video_codec"] = st.get("codec_name") or ""
+                        fr = st.get("avg_frame_rate") or st.get("r_frame_rate") or "0/1"
+                        if "/" in fr:
+                            a, b = fr.split("/", 1)
+                            info["fps"] = round(float(a) / float(b), 1) if float(b or 0) else 0.0
+                        if w and h:
+                            ratio = w / h
+                            if abs(ratio - 9 / 16) < 0.08:
+                                info["aspect_ratio"] = "9:16 (dọc)"
+                            elif abs(ratio - 16 / 9) < 0.08:
+                                info["aspect_ratio"] = "16:9 (ngang)"
+                            elif abs(ratio - 1.0) < 0.08:
+                                info["aspect_ratio"] = "1:1 (vuông)"
+                            else:
+                                info["aspect_ratio"] = f"{w}:{h} (lệch chuẩn)"
+                    elif st.get("codec_type") == "audio":
+                        info["has_audio"] = True
+                        info["audio_codec"] = st.get("codec_name") or ""
+        except Exception as e:
+            log("WARNING", f"ffprobe inspect lỗi: {e}")
+
+    passed, issues, recs = [], [], []
+    if info["ffprobe_used"]:
+        short_side = min(info["width"], info["height"]) if info["width"] and info["height"] else 0
+        if short_side >= 720:
+            passed.append(f"Độ phân giải đạt chuẩn ({info['width']}×{info['height']})")
+        else:
+            issues.append(f"Độ phân giải thấp ({info['width']}×{info['height']}, khuyến nghị tối thiểu 720p)")
+            recs.append("Upscale hoặc quay/xuất lại tối thiểu 720p (tốt nhất 1080p)")
+        if "lệch chuẩn" in info["aspect_ratio"]:
+            issues.append(f"Tỷ lệ khung hình lệch chuẩn ({info['aspect_ratio']})")
+            recs.append("Crop/pad về đúng 9:16 (TikTok/Reels/Shorts) hoặc 16:9 (YouTube)")
+        elif info["aspect_ratio"]:
+            passed.append(f"Tỷ lệ khung hình chuẩn {info['aspect_ratio']}")
+        if info["fps"] >= 24:
+            passed.append(f"Tốc độ khung hình mượt ({info['fps']} fps)")
+        elif info["fps"] > 0:
+            issues.append(f"FPS thấp ({info['fps']} fps, nên >= 24 fps)")
+            recs.append("Chuẩn hóa lên 30 fps khi render")
+        if info["has_audio"]:
+            passed.append(f"Có kênh âm thanh ({info['audio_codec']})")
+        else:
+            issues.append("Video không có âm thanh gốc")
+            recs.append("Cần lồng giọng đọc (voiceover) và/hoặc nhạc nền")
+        if info["duration_sec"] > 0:
+            passed.append(f"Thời lượng {info['duration_sec']}s")
+    else:
+        issues.append("Máy chủ chưa có ffprobe để đo chi tiết độ phân giải/FPS (chỉ đọc được dung lượng file)")
+        recs.append("Cài ffmpeg/ffprobe đầy đủ để tự kiểm tra chuẩn video")
+
+    info["standards"] = {
+        "ok": len(issues) == 0,
+        "summary": "Đạt chuẩn" if not issues else f"Chưa đạt ({len(issues)} lưu ý)",
+        "passed": passed,
+        "issues": issues,
+        "recommendations": recs,
+    }
+    return info
+
+
+def save_source_video(data_bytes, filename):
+    """Lưu video nguồn nhân viên tải lên để Claude kiểm tra chuẩn và edit."""
+    if not data_bytes:
+        raise MediaError("File video rỗng.")
+    if len(data_bytes) > MAX_ATTACH_BYTES:
+        raise MediaError(f"File vượt quá giới hạn {MAX_ATTACH_BYTES // (1024 * 1024)} MB.")
+    ext = Path(filename or "").suffix.lower()
+    if ext not in ATTACH_EXT_MAP:
+        raise MediaError("Chỉ hỗ trợ file video (.mp4, .mov, .webm, .mkv) hoặc âm thanh (.mp3, .wav, .m4a).")
+    src_dir = MEDIA_DIR / "sources"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(filename).stem)[:40] or "source"
+    out = src_dir / f"{int(time.time())}_{safe_stem}{ext}"
+    out.write_bytes(data_bytes)
+    info = inspect_video_file(str(out))
+    return info
+
+
 def capabilities():
     return {
         "elevenlabs": elevenlabs_enabled(),

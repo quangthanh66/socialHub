@@ -85,6 +85,22 @@ lịch... còn hiệu lực) và danh sách thành viên kèm kỹ năng.
 - Nếu đã có file video (.mp4) hoặc giọng đọc (.mp3) tạo xong trên máy chủ cho yêu cầu/bài/việc này, gọi
   attach_media(brand_id="{bid}", local_path=..., content_id=..., task_id=..., request_id={root}) để hiện khung xem
   trực tiếp trên màn hình cho nhân viên (CHỈ gắn khi file đã tạo xong thật).
+- QUY TRÌNH BẮT BUỘC 2 BƯỚC CHO YÊU CẦU TẠO / EDIT VIDEO (kể cả khi gửi ở mục Chat/Việc lẻ):
+  + BƯỚC 1 (CHƯA CÓ "[ĐÃ XÁC NHẬN SẢN XUẤT]" trong Trao đổi bổ sung): TUYỆT ĐỐI KHÔNG chạy tạo/render video hay
+    gọi tool tốn tài nguyên ngay! Hãy gọi estimate_media_cost(...) để lấy đúng mức tiêu hao credit; nếu có video nguồn
+    có sẵn để edit thì gọi inspect_video(local_path) để kiểm tra độ phân giải, tỷ lệ, FPS, âm thanh xem đã đạt chuẩn
+    chưa. Sau đó soạn PHIẾU ĐỀ XUẤT SẢN XUẤT (markdown) gồm đủ 5 mục:
+      1) Kịch bản & thông tin chính (Hook, các cảnh, lời đọc, CTA)
+      2) Giọng đọc (Voice) đề xuất (tên/tông giọng, nhịp độ)
+      3) Kiểu đồ họa & phong cách (tỷ lệ khung hình, phong cách, phụ đề, nhạc nền, thời lượng)
+      4) Ước tính mức tiêu hao credit / tài nguyên
+      5) Đánh giá video nguồn có sẵn (nếu edit: Đạt chuẩn / Chưa đạt ở điểm nào & hướng xử lý)
+    Rồi gọi submit_video_proposal(request_id={rid}, proposal=...) và DỪNG NGAY (không gọi finish_request).
+    Nếu nhân viên gửi góp ý chỉnh sửa phương án (chưa xác nhận), hãy cập nhật lại Phiếu đề xuất và gọi lại
+    submit_video_proposal để chờ xác nhận.
+  + BƯỚC 2 (ĐÃ CÓ "[ĐÃ XÁC NHẬN SẢN XUẤT]" trong Trao đổi bổ sung): Lúc này mới tiến hành sản xuất thật theo đúng
+    phương án đã chốt, đồng bộ nội dung vào bài (create_content/update_content), gắn file .mp4/.mp3 thành phẩm qua
+    attach_media(...) và báo cáo hoàn tất qua finish_request(request_id={rid}, summary=...).
 - HỎI BỔ SUNG khi cần: sau khi đọc thông tin dự án, nếu yêu cầu thiếu dữ kiện QUAN TRỌNG mà giả định sai sẽ phải làm lại
   nhiều (vd: không rõ làm cho sản phẩm/chương trình/sự kiện nào; chương trình khuyến mãi mà facts chưa có mức ưu đãi,
   thời gian, điều kiện; không rõ khoảng thời gian hay kênh khi điều đó thay đổi hẳn kế hoạch; yêu cầu mơ hồ kiểu
@@ -151,8 +167,20 @@ Số nào không có dữ liệu thì nói rõ, không bịa.""",
 <yeu_cau>
 {text}
 </yeu_cau>
-Làm đúng và gọn theo yêu cầu (vd thêm 1 việc, trả lời câu hỏi về dự án, gợi ý ý tưởng). Chỉ tạo mục khi yêu cầu nói
-rõ (tối đa 10). Trả lời/ghi kết quả trong summary.""",
+Làm đúng và gọn theo yêu cầu (vd thêm 1 việc, trả lời câu hỏi về dự án, gợi ý ý tưởng). Nếu đây là yêu cầu tạo/edit
+video, BẮT BUỘC tuân thủ QUY TRÌNH 2 BƯỚC (đề xuất qua submit_video_proposal trước → chỉ sản xuất sau khi có xác nhận).
+Chỉ tạo mục khi yêu cầu nói rõ (tối đa 10). Trả lời/ghi kết quả trong summary.""",
+    "video": """YÊU CẦU #{rid} (Tạo / Edit video):
+<yeu_cau>
+{text}
+</yeu_cau>
+BẮT BUỘC tuân thủ QUY TRÌNH 2 BƯỚC:
+- Nếu CHƯA có "[ĐÃ XÁC NHẬN SẢN XUẤT]" trong Trao đổi bổ sung: chỉ đọc kiến thức dự án, gọi inspect_video nếu có video
+  nguồn có sẵn, gọi estimate_media_cost để ước tính credit, soạn đầy đủ 5 mục Phiếu đề xuất sản xuất rồi gọi
+  submit_video_proposal(request_id={rid}, proposal=...) và DỪNG NGAY.
+- Nếu ĐÃ có "[ĐÃ XÁC NHẬN SẢN XUẤT]": tiến hành sản xuất thật theo đúng phương án đã chốt, lưu nội dung vào bài
+  (create_content/update_content với hook, script, caption, hashtags, cta), gắn video thành phẩm qua attach_media(...,
+  request_id={root}) và gọi finish_request(request_id={rid}, summary=...).""",
 }
 
 
