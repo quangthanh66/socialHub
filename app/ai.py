@@ -567,6 +567,7 @@ def clean_work(d, kind):
     s = lambda v, n=4000: str(v or "").strip()[:n]
     out = {"title": s(d.get("title"), 200), "hook": s(d.get("hook"), 500), "caption": s(d.get("caption"), 5000),
            "cta": s(d.get("cta"), 500), "notes": s(d.get("notes"), 2000),
+           "voice_id": s(d.get("voice_id"), 100),
            "hashtags": [("#" + s(h, 60).lstrip("#")).replace(" ", "") for h in d.get("hashtags") or [] if s(h)][:15],
            "comments": [s(c, 1000) for c in d.get("comments") or [] if s(c)][:5],
            "script": [], "slides": []}

@@ -2736,6 +2736,8 @@ class AnswerIn(BaseModel):
 
 class ConfirmIn(BaseModel):
     note: str = ""
+    voice_id: str = ""
+    voice_label: str = ""
 
 
 @app.post("/api/requests/upload-source")
@@ -2778,8 +2780,13 @@ def confirm_request_proposal(request: Request, rid: int, body: ConfirmIn):
     if r["status"] != "awaiting_confirm":
         raise HTTPException(400, "Yêu cầu này không ở trạng thái chờ xác nhận sản xuất")
     note = (body.note or "").strip()[:2000]
+    voice_str = (body.voice_label or body.voice_id or "").strip()
     qa = json.loads(r.get("qa") or "[]")
-    ans = "[ĐÃ XÁC NHẬN SẢN XUẤT]" + (f" Ghi chú thêm: {note}" if note else " Tiến hành sản xuất theo đúng phương án đề xuất ở trên.")
+    parts = ["[ĐÃ XÁC NHẬN SẢN XUẤT]"]
+    if voice_str:
+        parts.append(f"Giọng đọc đã chọn: {voice_str} (voice_id={body.voice_id})")
+    parts.append(f"Ghi chú thêm: {note}" if note else "Tiến hành sản xuất theo đúng phương án đề xuất ở trên.")
+    ans = " — ".join(parts)
     qa.append({"q": r["result"] or "", "a": ans, "by": actor(request), "at": now_iso(), "confirmed": True})
     execute("UPDATE requests SET qa=?, status='pending', result=NULL, updated_at=? WHERE id=?",
             (json.dumps(qa, ensure_ascii=False), now_iso(), rid))
@@ -4306,6 +4313,22 @@ def media_capabilities(request: Request):
 @app.get("/api/media/voices")
 def media_voices(request: Request):
     return media.list_voices()
+
+
+class VoicePreviewIn(BaseModel):
+    voice_id: str = "edge:vi-VN-HoaiMyNeural:+0%"
+    text: str = ""
+
+
+@app.post("/api/media/voice-preview")
+def media_voice_preview(request: Request, body: VoicePreviewIn):
+    """Nghe thử giọng đọc Microsoft Edge miễn phí (trả thẳng file MP3 để phát trên trình duyệt)."""
+    from fastapi.responses import Response
+    try:
+        mp3 = media.preview_voice(body.voice_id, body.text)
+    except media.MediaError as e:
+        raise HTTPException(400, str(e))
+    return Response(content=mp3, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
 class MediaQuoteIn(BaseModel):

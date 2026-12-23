@@ -985,10 +985,76 @@ function askBox(r, label){ // Claude hỏi bổ sung → ô trả lời
     <textarea id="ans${r.id}" placeholder="Trả lời từng câu (vd: 1. Áp dụng 20–31/12  2. Chỉ TikTok + Instagram  3. Giảm 15% đồ uống nóng)…"></textarea>
     <div class="row" style="margin-top:6px"><button class="b p sm auto" onclick="answerReq(${r.id})">Gửi bổ sung, Claude làm tiếp</button>
     <span class="small mute">Không rõ thì ghi "tự quyết theo mặc định".</span></div></div>`; }
-function confirmBox(r, label){ // Claude đề xuất phương án sản xuất video -> chờ nhân viên confirm
-  return `<div class="prop-box"><b>📋 Phiếu đề xuất sản xuất — Chờ ${label} xác nhận trước khi chạy</b>
+const DEFAULT_EDGE_VOICES = [
+  {id:'edge:vi-VN-HoaiMyNeural:+0%', name:'Hoài My — Nữ Việt tự nhiên (Microsoft Edge)'},
+  {id:'edge:vi-VN-HoaiMyNeural:+12%', name:'Hoài My — Nữ năng động / Review (Microsoft Edge)'},
+  {id:'edge:vi-VN-HoaiMyNeural:-8%', name:'Hoài My — Nữ nhẹ nhàng / Kể chuyện (Microsoft Edge)'},
+  {id:'edge:vi-VN-NamMinhNeural:+0%', name:'Nam Minh — Nam Việt trầm ấm (Microsoft Edge)'},
+  {id:'edge:vi-VN-NamMinhNeural:+12%', name:'Nam Minh — Nam năng động / Bán hàng (Microsoft Edge)'},
+  {id:'edge:vi-VN-NamMinhNeural:-8%', name:'Nam Minh — Nam chuyên gia / Chia sẻ (Microsoft Edge)'},
+  {id:'edge:en-US-AriaNeural:+0%', name:'Aria — Nữ tiếng Anh US (Microsoft Edge)'},
+  {id:'edge:en-US-GuyNeural:+0%', name:'Guy — Nam tiếng Anh US (Microsoft Edge)'},
+];
+let VOICES_LIST = DEFAULT_EDGE_VOICES;
+async function ensureVoices(){
+  try { const v = await api('/api/media/voices'); if (Array.isArray(v) && v.length) VOICES_LIST = v; } catch(e){}
+  return VOICES_LIST;
+}
+function voiceOptsHtml(sel){
+  const list = VOICES_LIST && VOICES_LIST.length ? VOICES_LIST : DEFAULT_EDGE_VOICES;
+  const cur = sel || list[0].id;
+  return list.map(v => `<option value="${esc(v.id)}" ${v.id===cur?'selected':''}>${esc(v.name)}</option>`).join('');
+}
+async function playVoicePreview(selId, audioId, btnEl, text){
+  const sel = document.getElementById(selId), aud = document.getElementById(audioId);
+  if (!sel || !aud) return;
+  const voice_id = sel.value || DEFAULT_EDGE_VOICES[0].id;
+  const oldTxt = btnEl ? btnEl.textContent : '';
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ Đang tạo…'; }
+  try {
+    const res = await fetch('/api/media/voice-preview', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-SocialHub': '1'},
+      body: JSON.stringify({voice_id, text: (text || '').slice(0, 240)}),
+    });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.detail || 'Không nghe thử được giọng này'); }
+    const blob = await res.blob();
+    if (aud.dataset.url) URL.revokeObjectURL(aud.dataset.url);
+    const u = URL.createObjectURL(blob);
+    aud.dataset.url = u; aud.src = u; aud.classList.remove('hidden');
+    aud.play().catch(() => {});
+  } catch(e){
+    if (window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance((text || 'Xin chào, đây là giọng đọc mẫu trên SocialHub để bạn nghe thử trước khi xuất video.').slice(0, 220));
+        u.lang = /en-US/i.test(voice_id) ? 'en-US' : 'vi-VN';
+        if (voice_id.includes('+12%')) u.rate = 1.12;
+        else if (voice_id.includes('-8%')) u.rate = 0.92;
+        const vs = window.speechSynthesis.getVoices() || [];
+        const pick = vs.find(v => v.lang.toLowerCase().startsWith(u.lang.toLowerCase().slice(0, 2)));
+        if (pick) u.voice = pick;
+        window.speechSynthesis.speak(u);
+        toast('Đang phát nghe thử bằng giọng Microsoft trên trình duyệt');
+        return;
+      } catch(_){}
+    }
+    toast(e.message);
+  }
+  finally { if (btnEl) { btnEl.disabled = false; btnEl.textContent = oldTxt; } }
+}
+function confirmBox(r, label){ // Claude đề xuất phương án sản xuất video -> chọn voice nghe thử & confirm
+  return `<div class="prop-box"><b>📋 Phiếu đề xuất sản xuất — Chờ ${label} chọn giọng & xác nhận trước khi xuất video</b>
     <div class="md small" style="margin-top:8px;background:#fff;padding:12px;border-radius:8px;border:1px solid #e2e8f0">${md(r.result||'')}</div>
-    <textarea id="ans${r.id}" placeholder="Ghi chú thêm khi xác nhận, HOẶC nhập yêu cầu chỉnh lại phương án (vd: đổi sang giọng nam trầm, cắt còn 20s, giữ nguyên nhạc nền…)"></textarea>
+    <div class="card" style="margin-top:10px;padding:10px 12px;background:#fff">
+      <div class="small" style="font-weight:600;margin-bottom:6px">🎙️ Chọn giọng đọc miễn phí (Microsoft Edge) & nghe thử trước khi xác nhận:</div>
+      <div class="row" style="gap:8px;align-items:center">
+        <select id="cvVoice${r.id}">${voiceOptsHtml('')}</select>
+        <button type="button" class="b sm auto" onclick="playVoicePreview('cvVoice${r.id}','cvAud${r.id}',this,'')">▶ Nghe thử giọng</button>
+      </div>
+      <audio id="cvAud${r.id}" class="hidden" controls style="width:100%;margin-top:8px"></audio>
+    </div>
+    <textarea id="ans${r.id}" placeholder="Ghi chú thêm khi xác nhận, HOẶC nhập yêu cầu chỉnh lại phương án (vd: cắt còn 20s, đổi câu hook…)"></textarea>
     <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap">
       <button type="button" class="b ok auto" onclick="confirmReq(${r.id})">✓ Xác nhận & Bắt đầu sản xuất</button>
       <button type="button" class="b auto" onclick="answerReq(${r.id})">✎ Yêu cầu chỉnh lại phương án</button>
@@ -1046,7 +1112,8 @@ function reqCard(r){
 }
 async function confirmReq(id){
   const el = $('#ans'+id), note = el ? el.value.trim() : '';
-  try { await api(`/api/requests/${id}/confirm`, J('POST', {note})); toast('✓ Đã xác nhận — Claude bắt đầu sản xuất!'); delete KEEP['ans'+id]; loadRequests(); syncNow(); } catch(e){ toast(e.message); }
+  const vsel = $('#cvVoice'+id), voice_id = vsel ? vsel.value : '', voice_label = vsel && vsel.selectedOptions[0] ? vsel.selectedOptions[0].textContent : '';
+  try { await api(`/api/requests/${id}/confirm`, J('POST', {note, voice_id, voice_label})); toast('✓ Đã xác nhận — Claude bắt đầu sản xuất!'); delete KEEP['ans'+id]; loadRequests(); syncNow(); } catch(e){ toast(e.message); }
 }
 async function answerReq(id){ const text = $('#ans'+id).value.trim(); if (!text) return toast('Nhập thông tin bổ sung hoặc góp ý chỉnh sửa');
   try { await api(`/api/requests/${id}/answer`, J('POST', {text})); toast('Đã gửi, Claude đang cập nhật lại'); delete KEEP['ans'+id]; loadRequests(); syncNow(); } catch(e){ toast(e.message); } }
@@ -2210,9 +2277,9 @@ async function loadMediaList(){
   if (list.some(m => m.status === 'running')) MD_TIMER = setTimeout(() => { if (TAB === 'works') loadMediaList(); }, 4000);
 }
 async function openMediaComposer(opts){
-  const caps = await ensureMediaCaps(), o = caps.options, kind = (opts && opts.kind) || 'video', wid = opts && opts.work_id;
+  const caps = await ensureMediaCaps(), o = caps.options, kind = (opts && opts.kind) || 'video', wid = opts && opts.work_id, preVoice = (opts && opts.voice_id) || '';
   const opt = (map, sel) => Object.entries(map).map(([k, v]) => `<option value="${esc(k)}" ${k===sel?'selected':''}>${esc(typeof v === 'object' ? v.label : v)}</option>`).join('');
-  const vOpts = (caps.voices || []).map(v => `<option value="${esc(v.id)}" data-prev="${esc(v.preview_url||'')}">${esc(v.name)}${v.accent ? ' (' + esc(v.accent) + ')' : ''}</option>`).join('');
+  const vOpts = (caps.voices || []).map(v => `<option value="${esc(v.id)}" data-prev="${esc(v.preview_url||'')}" ${v.id===preVoice?'selected':''}>${esc(v.name)}${v.accent ? ' (' + esc(v.accent) + ')' : ''}</option>`).join('');
   let h = `<div class="small mute" style="margin-top:4px">${isInternal()
     ? (kind === 'voice' ? 'Tạo giọng đọc MP3 bằng hệ thống Voice trên máy chủ nội bộ.' : 'Tạo video MP4 + giọng đọc + ghép phụ đề/nhạc nền/logo trên máy chủ nội bộ.')
     : (kind === 'voice' ? 'Tạo giọng đọc MP3 bằng ElevenLabs.' : 'Tạo video MP4 bằng Veo + giọng đọc ElevenLabs + ghép phụ đề/nhạc nền/logo.') + ' Mỗi mục đều có "Để tool chọn". Báo giá cập nhật ngay trước khi trừ credit.'}</div>`;
@@ -2226,7 +2293,7 @@ async function openMediaComposer(opts){
     <div><label>Phong cách</label><select id="mcStyle" onchange="refreshMediaQuote()">${opt(o.styles, 'auto')}</select></div>
     <div><label>Nhạc nền</label><select id="mcMusic" onchange="refreshMediaQuote()">${opt(o.musics, 'auto')}</select></div>
     <div><label>Chất lượng</label><select id="mcQual" onchange="refreshMediaQuote()">${opt(o.qualities, 'standard')}</select></div>` : ''}
-    <div><label>Giọng đọc</label><div class="row" style="gap:6px"><select id="mcVoice" onchange="refreshMediaQuote()">${vOpts}</select><button class="b sm auto" type="button" onclick="previewSelVoice()">▶ Thử</button></div><audio id="mcPrevAudio" class="hidden" controls style="width:100%;margin-top:6px"></audio></div>
+    <div><label>Giọng đọc</label><div class="row" style="gap:6px"><select id="mcVoice" onchange="refreshMediaQuote()">${vOpts}</select><button class="b sm auto" type="button" onclick="previewSelVoice(this)">▶ Thử</button></div><audio id="mcPrevAudio" class="hidden" controls style="width:100%;margin-top:6px"></audio></div>
     ${kind === 'video' ? `<div><label>Lời kêu gọi cuối video (CTA)</label><input id="mcCta" placeholder="Để trống nếu dùng CTA từ kịch bản"></div>` : ''}
   </div>`;
   if (kind === 'video') h += `<div class="row" style="gap:14px;margin-top:10px;flex-wrap:wrap">
@@ -2239,10 +2306,11 @@ async function openMediaComposer(opts){
   window.MC_KIND = kind;
   refreshMediaQuote();
 }
-function previewSelVoice(){
+function previewSelVoice(btn){
   const sel = $('#mcVoice'), url = sel && sel.selectedOptions[0] && sel.selectedOptions[0].dataset.prev;
-  if (!url) return toast('Giọng này chưa có mẫu nghe thử (cần ELEVENLABS_API_KEY để tải mẫu thật).');
-  const a = $('#mcPrevAudio'); a.src = url; a.classList.remove('hidden'); a.play().catch(() => {});
+  if (url) { const a = $('#mcPrevAudio'); a.src = url; a.classList.remove('hidden'); a.play().catch(() => {}); return; }
+  const txt = ($('#mcText') && $('#mcText').value.trim()) || '';
+  playVoicePreview('mcVoice', 'mcPrevAudio', btn, txt);
 }
 function collectMediaCfg(kind){
   const cfg = {voice_id: $('#mcVoice') ? $('#mcVoice').value : 'auto'};
@@ -2367,6 +2435,7 @@ function flCollectData(){
   if ($('#flCap')) d.caption = $('#flCap').value;
   if ($('#flTags')) d.hashtags = $('#flTags').value.split(/[\s,]+/).filter(Boolean).map(x => '#' + x.replace(/^#/, ''));
   if ($('#flCta')) d.cta = $('#flCta').value;
+  if ($('#flVoice')) d.voice_id = $('#flVoice').value;
   if ($('#flNotes')) d.notes = $('#flNotes').value;
   if ($('#flCmts')) d.comments = $('#flCmts').value.split('\n').map(x => x.trim()).filter(Boolean);
   if ($('#flScript')) d.script = flTextToScript($('#flScript').value);
@@ -2418,13 +2487,22 @@ async function openFlowPopup(type, id, mode){
       <span></span></div>`;
     bodyL += `<div class="flhd"><label>Câu mở đầu (Hook)</label>${flRegenBtns('hook')}</div><textarea id="flHook" style="min-height:54px" placeholder="Câu mở đầu giữ chân 3 giây đầu…">${esc(d.hook || '')}</textarea>`;
     if (kind === 'video') {
-      bodyL += `<div class="flhd"><label>Kịch bản</label>${flRegenBtns('script')}</div><textarea id="flScript" style="min-height:240px" placeholder="Nhập toàn bộ kịch bản video (các cảnh, lời đọc, hình ảnh…) tại đây…">${esc(flScriptToText(d.script))}</textarea>`;
+      bodyL += `<div class="flhd"><label>Kịch bản</label>${flRegenBtns('script')}</div><textarea id="flScript" style="min-height:220px" placeholder="Nhập toàn bộ kịch bản video (các cảnh, lời đọc, hình ảnh…) tại đây…">${esc(flScriptToText(d.script))}</textarea>`;
+      bodyL += `<div class="card" style="margin-top:12px;padding:12px;background:#f8fafc">
+        <div class="small" style="font-weight:600;margin-bottom:6px">🎙️ Chọn giọng đọc trước khi xác nhận xuất video (Microsoft Edge — Miễn phí)</div>
+        <div class="row" style="gap:8px;align-items:center">
+          <select id="flVoice">${voiceOptsHtml(d.voice_id || '')}</select>
+          <button type="button" class="b sm auto" onclick="flPreviewVoice(this)">▶ Nghe thử giọng</button>
+        </div>
+        <audio id="flVoiceAud" class="hidden" controls style="width:100%;margin-top:8px"></audio>
+      </div>`;
     } else if (kind === 'carousel') {
       bodyL += `<div class="flhd"><label>Các trang Carousel</label>${flRegenBtns('slides')}</div><div id="flSlidesBox">${flRenderSlideRows(d.slides)}</div><button type="button" class="b sm auto" onclick="flAddSlide()">+ Thêm trang</button>`;
     }
     if (mgr) bodyL += `<div class="row" style="margin-top:16px;gap:8px;flex-wrap:wrap;padding-top:12px;border-top:1px solid #e2e8f0">
       <button type="button" class="b auto" onclick="flSave(false)">💾 Lưu nháp</button>
       <button type="button" class="b ok auto" onclick="flSave(true)">✓ ${s.approved ? 'Lưu & giữ trạng thái Đã duyệt' : 'Đã duyệt nội dung'}</button>
+      ${kind === 'video' ? `<button type="button" class="b p auto" onclick="flConfirmAndExportVideo()">🎬 Xác nhận giọng & Xuất video</button>` : ''}
       <span></span></div>`;
 
     if (kind === 'video') {
@@ -2432,8 +2510,8 @@ async function openFlowPopup(type, id, mode){
       const vSide = `<div class="fl-vside"><div class="flhd" style="margin-top:10px"><label>🎬 Xem trước video</label></div>
         ${vLatest
           ? `<video controls src="/api/media/assets/${vLatest.asset_id}" style="width:100%;max-height:520px;border-radius:12px;background:#000"></video>
-             <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap"><a class="b sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video</a>${mgr ? `<button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">✨ Tạo lại</button><button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button>` : ''}<span></span></div>`
-          : `<div class="fl-vblank"><div class="small">Chưa có video</div>${mgr ? `<div class="row" style="gap:6px;justify-content:center"><button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">🎬 Tạo video</button><button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button></div>` : ''}</div>`}</div>`;
+             <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap"><a class="b sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video</a>${mgr ? `<button type="button" class="b p sm auto" onclick="flConfirmAndExportVideo()">✨ Tạo lại</button><button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button>` : ''}<span></span></div>`
+          : `<div class="fl-vblank"><div class="small">Chưa có video — chọn giọng đọc bên trái rồi bấm xuất video</div>${mgr ? `<div class="row" style="gap:6px;justify-content:center"><button type="button" class="b p sm auto" onclick="flConfirmAndExportVideo()">🎬 Xuất video</button><button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button></div>` : ''}</div>`}</div>`;
       h += `<div class="fl-vsplit"><div>${bodyL}</div>${vSide}</div>`;
     } else {
       h += bodyL;
@@ -2508,6 +2586,25 @@ async function flRegen(field, askNote){
     toast('✨ AI đã tạo lại xong!');
     openFlowPopup(FL_ST.item_type, FL_ST.item_id, FL_MODE);
   } catch(e){ toast(e.message); if (busy) busy.classList.add('hidden'); }
+}
+async function flPreviewVoice(btn){
+  const hook = ($('#flHook') && $('#flHook').value.trim()) || '';
+  const scr = ($('#flScript') && $('#flScript').value.trim()) || '';
+  // Ưu tiên đọc thử câu Hook hoặc vài dòng đầu của kịch bản
+  const sample = (hook || scr.replace(/^(Cảnh \d+[^:\n]*:|-\s*(Hình|Chữ)\s*:.*)$/gim, '').replace(/-\s*Lời đọc\s*:\s*/gi, '').trim()).slice(0, 220);
+  return playVoicePreview('flVoice', 'flVoiceAud', btn, sample);
+}
+async function flConfirmAndExportVideo(){
+  if (!FL_ST) return;
+  const data = flCollectData();
+  const kind = ($('#flKind') && $('#flKind').value) || FL_ST.kind;
+  const voice_id = ($('#flVoice') && $('#flVoice').value) || data.voice_id || DEFAULT_EDGE_VOICES[0].id;
+  data.voice_id = voice_id;
+  try {
+    FL_ST = await api(`/api/flow/${FL_ST.item_type}/${FL_ST.item_id}/content`, J('PUT', {data, kind, approve: true}));
+    const widRef = FL_ST.work ? FL_ST.work.id : null;
+    openMediaComposer({kind: 'video', work_id: widRef, voice_id});
+  } catch(e){ toast(e.message); }
 }
 async function flPickMedia(kind){
   if (!FL_ST) return;

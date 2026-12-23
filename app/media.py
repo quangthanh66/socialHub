@@ -154,12 +154,27 @@ QUALITIES = {
     "high": "Cao (1080p)",
 }
 
-DEFAULT_VOICES = [
-    {"id": "auto", "name": "Để tool chọn", "gender": "", "accent": "Tự động", "preview_url": ""},
-    {"id": "21m00Tcm4TlvDq8ikWAM", "name": "Rachel — Nữ ấm áp", "gender": "Nữ", "accent": "Đa ngôn ngữ / Việt", "preview_url": ""},
-    {"id": "pNInz6obpgDQGcFmaJgB", "name": "Adam — Nam trầm ấm", "gender": "Nam", "accent": "Đa ngôn ngữ / Việt", "preview_url": ""},
-    {"id": "9BWtsMINqrJLrRacOk9x", "name": "Aria — Nữ năng động", "gender": "Nữ", "accent": "Đa ngôn ngữ / Việt", "preview_url": ""},
-    {"id": "nPczCjzI2devNBz1zQrb", "name": "Brian — Nam chuyên nghiệp", "gender": "Nam", "accent": "Đa ngôn ngữ / Việt", "preview_url": ""},
+EDGE_VOICES = [
+    {"id": "edge:vi-VN-HoaiMyNeural:+0%", "edge_name": "vi-VN-HoaiMyNeural", "rate": "+0%",
+     "name": "Hoài My — Nữ Việt tự nhiên (Microsoft Edge)", "gender": "Nữ", "accent": "Tiếng Việt · Miễn phí", "provider": "edge", "preview_url": ""},
+    {"id": "edge:vi-VN-HoaiMyNeural:+12%", "edge_name": "vi-VN-HoaiMyNeural", "rate": "+12%",
+     "name": "Hoài My — Nữ năng động / Review (Microsoft Edge)", "gender": "Nữ", "accent": "Tiếng Việt · Nhịp nhanh", "provider": "edge", "preview_url": ""},
+    {"id": "edge:vi-VN-HoaiMyNeural:-8%", "edge_name": "vi-VN-HoaiMyNeural", "rate": "-8%",
+     "name": "Hoài My — Nữ nhẹ nhàng / Kể chuyện (Microsoft Edge)", "gender": "Nữ", "accent": "Tiếng Việt · Nhịp chậm", "provider": "edge", "preview_url": ""},
+    {"id": "edge:vi-VN-NamMinhNeural:+0%", "edge_name": "vi-VN-NamMinhNeural", "rate": "+0%",
+     "name": "Nam Minh — Nam Việt trầm ấm (Microsoft Edge)", "gender": "Nam", "accent": "Tiếng Việt · Miễn phí", "provider": "edge", "preview_url": ""},
+    {"id": "edge:vi-VN-NamMinhNeural:+12%", "edge_name": "vi-VN-NamMinhNeural", "rate": "+12%",
+     "name": "Nam Minh — Nam năng động / Bán hàng (Microsoft Edge)", "gender": "Nam", "accent": "Tiếng Việt · Nhịp nhanh", "provider": "edge", "preview_url": ""},
+    {"id": "edge:vi-VN-NamMinhNeural:-8%", "edge_name": "vi-VN-NamMinhNeural", "rate": "-8%",
+     "name": "Nam Minh — Nam chuyên gia / Chia sẻ (Microsoft Edge)", "gender": "Nam", "accent": "Tiếng Việt · Nhịp chậm", "provider": "edge", "preview_url": ""},
+    {"id": "edge:en-US-AriaNeural:+0%", "edge_name": "en-US-AriaNeural", "rate": "+0%",
+     "name": "Aria — Nữ tiếng Anh US (Microsoft Edge)", "gender": "Nữ", "accent": "English US · Miễn phí", "provider": "edge", "preview_url": ""},
+    {"id": "edge:en-US-GuyNeural:+0%", "edge_name": "en-US-GuyNeural", "rate": "+0%",
+     "name": "Guy — Nam tiếng Anh US (Microsoft Edge)", "gender": "Nam", "accent": "English US · Miễn phí", "provider": "edge", "preview_url": ""},
+]
+
+DEFAULT_VOICES = EDGE_VOICES + [
+    {"id": "auto", "name": "Để tool tự chọn", "gender": "", "accent": "Tự động", "provider": "edge", "preview_url": ""},
 ]
 
 STATUS_VI = {
@@ -197,8 +212,16 @@ def google_flow_url():
     return os.getenv("GOOGLE_FLOW_URL", "").strip()
 
 
+def edge_tts_enabled():
+    try:
+        import edge_tts  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def elevenlabs_enabled():
-    return bool(elevenlabs_key() or local_voice_url())
+    return bool(elevenlabs_key() or local_voice_url() or edge_tts_enabled())
 
 
 def veo_enabled():
@@ -489,15 +512,15 @@ _voices_cache = {"ts": 0.0, "data": None}
 
 
 def list_voices():
-    """Danh sách giọng đọc (từ ElevenLabs API nếu có key, ngược lại trả preset mặc định)."""
-    if not elevenlabs_enabled():
+    """Danh sách giọng đọc: luôn có sẵn các giọng Microsoft Edge miễn phí (+ thêm ElevenLabs nếu có key)."""
+    if not elevenlabs_key():
         return DEFAULT_VOICES
     if _voices_cache["data"] and time.time() - _voices_cache["ts"] < 900:
         return _voices_cache["data"]
     try:
         r = httpx.get("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": elevenlabs_key()}, timeout=15)
         r.raise_for_status()
-        out = [DEFAULT_VOICES[0]]
+        out = list(DEFAULT_VOICES)
         for v in (r.json().get("voices") or [])[:40]:
             lbl = v.get("labels") or {}
             g = {"female": "Nữ", "male": "Nam"}.get(str(lbl.get("gender", "")).lower(), lbl.get("gender", ""))
@@ -507,6 +530,7 @@ def list_voices():
                 "name": f"{v.get('name', v['voice_id'])}" + (f" — {g}" if g else ""),
                 "gender": g,
                 "accent": str(acc)[:40],
+                "provider": "elevenlabs",
                 "preview_url": v.get("preview_url") or "",
             })
         _voices_cache["ts"] = time.time()
@@ -525,19 +549,122 @@ def _record_usage(wid, uid, purpose, model, units, cost_usd):
     )
 
 
+def _parse_edge_voice(voice_id):
+    """Phân tích voice_id kiểu 'edge:vi-VN-HoaiMyNeural:+12%' hoặc 'vi-VN-HoaiMyNeural' -> (edge_name, rate)."""
+    v = (voice_id or "").strip()
+    if not v or v == "auto":
+        return "vi-VN-HoaiMyNeural", "+0%"
+    if v.startswith("edge:"):
+        parts = v.split(":")
+        name = parts[1] if len(parts) > 1 and parts[1] else "vi-VN-HoaiMyNeural"
+        rate = parts[2] if len(parts) > 2 and re.match(r"^[+-]\d{1,2}%$", parts[2]) else "+0%"
+        return name, rate
+    if "Neural" in v:
+        return v, "+0%"
+    return None, None
+
+
+def synthesize_edge_voice(text, voice_id="edge:vi-VN-HoaiMyNeural:+0%"):
+    """Tạo giọng đọc MP3 miễn phí bằng Microsoft Edge Neural TTS (edge-tts)."""
+    try:
+        import asyncio
+        import edge_tts
+    except ImportError:
+        raise MediaError("Máy chủ chưa cài thư viện edge-tts (chạy: pip install edge-tts).")
+    clean_text = re.sub(r"\s+", " ", (text or "").strip())[:5000]
+    if not clean_text:
+        raise MediaError("Không có lời đọc để tạo giọng.")
+    if clean_text[-1] not in ".!?…":
+        clean_text += "."
+    edge_name, rate = _parse_edge_voice(voice_id)
+    edge_name = edge_name or "vi-VN-HoaiMyNeural"
+    rate = rate or "+0%"
+
+    async def _gen():
+        kw = {"voice": edge_name}
+        if rate and rate != "+0%":
+            kw["rate"] = rate
+        comm = edge_tts.Communicate(clean_text[:5000], **kw)
+        chunks = []
+        async for ch in comm.stream():
+            if ch["type"] == "audio":
+                chunks.append(ch["data"])
+        return b"".join(chunks)
+
+    last_err = None
+    for attempt in range(4):
+        try:
+            try:
+                asyncio.get_running_loop()
+                res = {}
+                def _t():
+                    try:
+                        res["data"] = asyncio.run(_gen())
+                    except Exception as ex:  # noqa: BLE001
+                        res["err"] = ex
+                th = threading.Thread(target=_t)
+                th.start()
+                th.join(timeout=45)
+                if "err" in res:
+                    raise res["err"]
+                data = res.get("data") or b""
+            except RuntimeError:
+                data = asyncio.run(_gen())
+            if data:
+                return data
+            last_err = MediaError("Microsoft Edge TTS không trả dữ liệu âm thanh.")
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+        if attempt < 3:
+            time.sleep(0.5 * (attempt + 1))
+    raise MediaError(f"Lỗi tạo giọng Microsoft Edge TTS: {str(last_err)[:200]}")
+
+
+def preview_voice(voice_id, text=""):
+    """Tạo (và cache) đoạn nghe thử MP3 ngắn bằng Microsoft Edge TTS."""
+    import hashlib
+    edge_name, rate = _parse_edge_voice(voice_id)
+    if not edge_name:
+        edge_name, rate = "vi-VN-HoaiMyNeural", "+0%"
+    is_en = edge_name.lower().startswith("en-")
+    sample = (text or "").strip()[:260]
+    if not sample:
+        sample = ("Hello! This is a preview of the Microsoft Edge neural voice for your video."
+                  if is_en else "Xin chào, đây là giọng đọc mẫu Microsoft Edge miễn phí trên SocialHub để bạn nghe thử trước khi xuất video.")
+    key = hashlib.sha1(f"{edge_name}|{rate}|{sample}".encode("utf-8")).hexdigest()[:20]
+    prev_dir = MEDIA_DIR / "previews"
+    prev_dir.mkdir(parents=True, exist_ok=True)
+    fp = prev_dir / f"prev_{key}.mp3"
+    if fp.exists() and fp.stat().st_size > 200:
+        return fp.read_bytes()
+    data = synthesize_edge_voice(sample, f"edge:{edge_name}:{rate}")
+    try:
+        fp.write_bytes(data)
+    except OSError:
+        pass
+    return data
+
+
 def _resolve_voice_id(voice_id):
     if not voice_id or voice_id == "auto":
-        return DEFAULT_VOICES[1]["id"]
+        return EDGE_VOICES[0]["id"]
     return voice_id
 
 
 def synthesize_voice(text, voice_id, wid, uid):
-    """Gọi Voice GPU local (nếu cấu hình LOCAL_VOICE_URL) hoặc ElevenLabs TTS -> (mp3_bytes, cost_usd)."""
+    """Tạo giọng đọc MP3: ưu tiên Microsoft Edge miễn phí (nếu chọn giọng Edge hoặc chưa cấu hình key),
+    hoặc Voice GPU local (LOCAL_VOICE_URL), hoặc ElevenLabs TTS -> (mp3_bytes, cost_usd)."""
     clean_text = (text or "").strip()
     if not clean_text:
         raise MediaError("Không có lời đọc để tạo giọng.")
     vid = _resolve_voice_id(voice_id)
+    edge_name, _ = _parse_edge_voice(vid)
     lv = local_voice_url()
+    # Nếu người dùng chọn rõ giọng Microsoft Edge (edge:...) -> dùng Edge TTS miễn phí luôn
+    if vid.startswith("edge:") or "Neural" in vid:
+        data = synthesize_edge_voice(clean_text, vid)
+        _record_usage(wid, uid, "edge_tts", edge_name or "edge-tts", len(clean_text), 0.0)
+        return data, 0.0
     if lv:
         try:
             r = httpx.post(lv, json={"input": clean_text[:5000], "text": clean_text[:5000], "voice": vid, "model": "tts-1", "response_format": "mp3"}, timeout=180)
@@ -549,8 +676,11 @@ def synthesize_voice(text, voice_id, wid, uid):
             raise
         except httpx.HTTPError as e:
             raise MediaError(f"Không kết nối được server Voice GPU local ({lv}): {e}")
-    if not elevenlabs_enabled():
-        raise MediaError("Máy chủ chưa có LOCAL_VOICE_URL hoặc ELEVENLABS_API_KEY trong .env.")
+    if not elevenlabs_key():
+        # Fallback sang Microsoft Edge TTS miễn phí khi không có ElevenLabs key
+        data = synthesize_edge_voice(clean_text, EDGE_VOICES[0]["id"])
+        _record_usage(wid, uid, "edge_tts", "vi-VN-HoaiMyNeural", len(clean_text), 0.0)
+        return data, 0.0
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{vid}"
     headers = {"xi-api-key": elevenlabs_key(), "Accept": "audio/mpeg", "Content-Type": "application/json"}
     payload = {
