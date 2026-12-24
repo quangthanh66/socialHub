@@ -389,24 +389,22 @@
         <h3 style="margin:0">💬 Chat & Yêu cầu với Claude Core</h3>
         <span class="small mute" id="rqHint"></span>
       </div>
-      <div class="small mute" style="margin-bottom:8px">Dùng để gửi các yêu cầu phát sinh ngoài lịch biểu (hỏi đáp, viết nhanh, tạo/edit video lẻ, báo cáo…) — Claude xử lý trên máy chủ và trả kết quả trực tiếp tại đây.</div>
+      <div class="small mute" style="margin-bottom:8px">Dùng để gửi các yêu cầu phát sinh ngoài lịch biểu cho Claude (hỏi đáp nhanh, viết nháp, phân tích, báo cáo…). Toàn bộ task, kịch bản & video theo lịch nằm ở tab <b>2. Phân tích & Lịch</b>.</div>
       <div class="row small" id="tplList" style="margin-bottom:8px"></div>
-      <textarea id="rqText" style="min-height:96px" placeholder="Nhập yêu cầu ngoài lịch biểu cho Claude (Ctrl+Enter để gửi)… Ví dụ: Viết giúp 3 câu hook mở đầu, tạo nhanh video 24s giải thích chủ đề X, hoặc tổng hợp báo cáo tuần."></textarea>
+      <textarea id="rqText" style="min-height:96px" placeholder="Nhập yêu cầu ngoài lịch biểu cho Claude (Ctrl+Enter để gửi)… Ví dụ: Gợi ý 5 câu hỏi khảo sát khách hàng, viết email gửi đối tác, hoặc tổng hợp báo cáo tuần."></textarea>
       <div id="rqSrcBox" class="hidden" style="margin-top:8px"></div>
       <div class="row" style="margin-top:10px">
         <select id="rqKind" class="auto">
           <option value="free">💬 Chat / Yêu cầu phát sinh</option>
-          <option value="video">🎬 Tạo / Edit video ngoài lịch (Đề xuất → Xác nhận → Sản xuất)</option>
           <option value="report">📊 Báo cáo & phân tích</option>
         </select>
-        <button type="button" class="b sm auto" id="rqAttachSrc" title="Đính kèm video có sẵn để Claude soi chuẩn kỹ thuật & đề xuất edit">📎 Đính kèm video nguồn</button>
         <input type="checkbox" id="rqPreview" class="hidden">
         <button class="b p auto" id="rqSend">Gửi Claude ↵</button>
         <button class="b auto" id="rqSaveTpl">Lưu mẫu</button>
       </div>
     </div>
     <div class="row" style="margin:14px 0 8px">
-      <select id="rqFilter" class="auto"><option value="">Tất cả yêu cầu</option><option value="free">Chat / Yêu cầu phát sinh</option><option value="video">Tạo / Edit video</option><option value="report">Báo cáo</option></select>
+      <select id="rqFilter" class="auto"><option value="">Tất cả yêu cầu phát sinh</option><option value="free">Chat / Hỏi đáp</option><option value="report">Báo cáo & phân tích</option></select>
       <span></span>
     </div>
     <div id="rqList"></div>
@@ -984,8 +982,8 @@ async function loadRequests(){
   const lim = d.limit_today;
   $('#rqHint').textContent = (d.claude_ready ? 'Claude Code sẵn sàng.' : 'Chưa thấy Claude Code: yêu cầu sẽ chờ.') + (lim.limit ? ` Hôm nay: ${lim.used}/${lim.limit} lượt.` : '');
   document.querySelectorAll('#rqList input, #rqList textarea').forEach(el => { if (el.id) KEEP[el.id] = el.value; });
-  // Tab Yêu cầu chỉ hiển thị các yêu cầu phát sinh ngoài lịch biểu (không hiện task/lập lịch — những mục đó nằm ở tab 2. Phân tích & Lịch)
-  const adhocReqs = (d.requests || []).filter(r => !['plan', 'item'].includes(r.kind));
+  // Tab Yêu cầu chỉ hiển thị các yêu cầu phát sinh ngoài lịch biểu (không hiện task/lập lịch/sản xuất video — những mục đó nằm ở tab 2. Phân tích & Lịch)
+  const adhocReqs = (d.requests || []).filter(r => !['plan', 'item', 'video'].includes(r.kind));
   $('#rqList').innerHTML = adhocReqs.length ? adhocReqs.map(reqCard).join('') : '<div class="card mute">Chưa có yêu cầu phát sinh nào.</div>';
   Object.entries(KEEP).forEach(([id, v]) => { const el = document.getElementById(id); if (el && v) el.value = v; });
   $('#schList').innerHTML = sch.length ? '<table>' + sch.map(s => `<tr><td><b>${esc(s.title)}</b> ${chip(s.kind, RQK)}<br><span class="small mute">${schLabel(s)} · lần chạy gần nhất: ${s.last_run ? fmtDay(s.last_run) : 'chưa'}</span><div class="small">${esc(s.text)}</div></td>
@@ -1125,7 +1123,7 @@ function renderRqSrc(){
     <span>🎬 <b>${esc(RQ_SRC.filename)}</b> (${RQ_SRC.size_mb} MB${RQ_SRC.width ? ` · ${RQ_SRC.width}×${RQ_SRC.height}` : ''}${RQ_SRC.duration_sec ? ` · ${RQ_SRC.duration_sec}s` : ''}) — <b>${esc(st.summary || '')}</b></span>
     <span></span><button type="button" class="b sm auto danger" onclick="RQ_SRC=null;renderRqSrc()">Bỏ đính kèm</button></div>`;
 }
-$('#rqAttachSrc').onclick = () => {
+if ($('#rqAttachSrc')) $('#rqAttachSrc').onclick = () => {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'video/*,audio/*,.mp4,.mov,.webm,.mp3,.wav';
   inp.onchange = async () => {
     const f = inp.files && inp.files[0]; if (!f) return;
