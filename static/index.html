@@ -202,6 +202,13 @@
   .prop-box { background:linear-gradient(135deg,#f0fdf4,#eff6ff); border:1px solid #86efac; border-radius:12px; padding:14px 16px; margin-top:12px; }
   .prop-box > b { color:#0f766e; font-size:14px; }
   .prop-box textarea { min-height:64px; margin-top:8px; background:#fff; }
+  .field-miss { border-color:var(--bad) !important; background:#fff5f5 !important; box-shadow:0 0 0 2px rgba(239,68,68,.15); }
+  .miss-tag { color:var(--bad); font-size:11.5px; font-weight:600; margin-left:6px; }
+  .av-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:10px; margin-top:8px; }
+  .av-card { border:1px solid var(--line); border-radius:10px; padding:6px; background:#fff; text-align:center; }
+  .av-card img { width:100%; height:110px; object-fit:cover; border-radius:7px; display:block; }
+  .exec-ai { background:#ede9fe; color:#5b21b6; }
+  .exec-hm { background:#e0f2fe; color:#0369a1; }
   .ask { background:linear-gradient(135deg,#fff0f6,#fff7ec); border:1px solid #f9cfe0; border-radius:12px; padding:12px 14px; margin-top:12px; }
   .ask > b { color:#c2185b; } .ask > b::before { content:"❓ "; }
   .ask textarea { min-height:70px; margin-top:8px; background:#fff; }
@@ -304,7 +311,7 @@
 
 <header>
   <h1><i></i><span>SocialHub<small>Quản lý marketing</small></span></h1>
-  <div id="projects"></div><input type="file" id="pjFile" accept=".md,.markdown,.txt,.zip" hidden>
+  <div id="projects"></div><input type="file" id="pjFile" accept=".md,.markdown,.txt,.zip,.rar" hidden>
   <button class="b sm saasOnly" id="credBtn" style="width:auto;white-space:nowrap" title="Gói & credit của workspace" onclick="showTab('settings');setTimeout(()=>$('#billCard').scrollIntoView({behavior:'smooth'}),300)">💎 …</button>
   <button class="b p sm hidden" id="bcHdrBtn" style="width:auto;white-space:nowrap" title="Claude mở trình duyệt của máy để đọc số liệu các kênh" onclick="openBC()">🔄 Đồng bộ số liệu</button>
   <button class="icobtn" id="themeBtn" title="Đổi tông màu giao diện" onclick="openTheme()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
@@ -426,6 +433,7 @@
     <div class="card" style="margin-bottom:12px">
       <div class="row">
         <input id="qTitle" placeholder="Thêm nhanh 1 việc lẻ (vd: Gọi in standee)…">
+        <select id="qExecutor" class="auto" style="width:auto"><option value="human">👤 Nhân sự làm</option><option value="ai">🤖 AI làm</option></select>
         <select id="qAssignee" class="auto memSel"></select>
         <input id="qDue" type="date" class="auto" style="width:150px">
         <button class="b p auto" id="qAdd">Thêm</button>
@@ -485,6 +493,7 @@
   </section>
 
   <section id="tab-stats" class="hidden">
+    <div class="card" style="margin-bottom:16px"><h3>💡 B13–B14: Đề xuất cải tiến kênh (FB Group & AI nền tảng)</h3><div id="pjImps"><span class="mute small">Đang tải…</span></div></div>
     <div class="card" style="margin-bottom:16px"><h3>🧠 Theo dõi bài đã đăng & Tự học cho lịch tuần sau</h3><div id="pjTrack"><span class="mute small">Đang tải…</span></div></div>
     <div class="row" style="margin-bottom:12px">
       <select id="rDays" class="auto"><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="90">90 ngày</option></select>
@@ -508,8 +517,14 @@
   <!-- THÔNG TIN DỰ ÁN -->
   <section id="tab-project" class="hidden">
     <div class="grid g4" id="pjKpis"></div>
+    <div class="card" style="margin-top:16px">
+      <div class="row" style="align-items:center;margin-bottom:8px"><h3 class="auto" style="margin:0">📋 B1–B2: Đặc tả dự án & Bộ nhớ Context AI</h3><span></span>
+        <button class="b sm auto mgr" onclick="pickProjectFile()">📦 Import dự án (.zip / .rar)</button>
+      </div>
+      <div id="pjSpec"><span class="mute small">Đang tải…</span></div>
+    </div>
     <div class="card" style="margin-top:16px"><h3>📁 Kho dự án trên Google Drive (của bạn)</h3><div id="pjGDrive"><span class="mute small">Đang tải…</span></div></div>
-    <div class="card" style="margin-top:16px"><h3>Tài khoản / kênh</h3><div class="tw" id="pjAccounts"></div></div>
+    <div class="card" style="margin-top:16px"><h3>Tài khoản / kênh (bấm ⚙️ Cấu hình kênh B3 cho từng kênh)</h3><div class="tw" id="pjAccounts"></div></div>
     <div class="card" style="margin-top:16px"><h3>🔗 Kết nối kênh (OAuth — chỉ đọc insight sâu)</h3><div id="pjOAuth"><span class="mute small">Đang tải…</span></div></div>
     <div class="card" style="margin-top:16px"><h3>Tài nguyên dự án</h3><div id="pjFiles"></div></div>
     <div class="grid g2" style="margin-top:16px;align-items:start">
@@ -1190,16 +1205,20 @@ async function loadTasks(){
   $('#board').innerHTML = keys.map((st, i) => { const list = tasks.filter(t => t.status===st);
     return `<div class="col st-${st}"><h4>${TS[st]} <span class="mute">${list.length}</span></h4>` + list.map(t => {
       const late = st!=='done' && t.due_date && t.due_date < TODAY;
-      return `<div class="item ${late?'late':pf(t.account_key)}" style="cursor:default"><div class="t">${esc(t.title)}</div>
-        <div class="meta">${av(t.assignee)}<span>${esc(t.assignee||'chưa giao')}</span>${t.due_date?`<span style="${late?'color:var(--bad);font-weight:600':''}">· hạn ${fmtDay(t.due_date)}</span>`:''}</div>
+      const isAi = t.executor === 'ai';
+      return `<div class="item ${late?'late':pf(t.account_key)}" style="cursor:default"><div class="t"><span class="chip ${isAi?'exec-ai':'exec-hm'}" style="font-size:10.5px;margin-right:4px">${isAi?'🤖 AI':'👤 Nhân sự'}</span>${esc(t.title)}</div>
+        <div class="meta">${av(t.assignee)}<span>${esc(t.assignee||(isAi?'Claude Core':'chưa giao'))}</span>${t.due_date?`<span style="${late?'color:var(--bad);font-weight:600':''}">· hạn ${fmtDay(t.due_date)}</span>`:''}</div>
         ${flowStepButtons('task', t.id, t)}
-        <div class="row" style="margin-top:6px">${i>0?`<button class="b sm auto" onclick="event.stopPropagation();moveTask(${t.id},'${keys[i-1]}')">←</button>`:''}${i<keys.length-1?`<button class="b sm auto" onclick="event.stopPropagation();moveTask(${t.id},'${keys[i+1]}')">→ ${TS[keys[i+1]]}</button>`:''}</div></div>`; }).join('') + '</div>'; }).join('');
+        <div class="row" style="margin-top:6px;gap:4px">${isAi && st!=='done' ? `<button class="b p sm auto" onclick="event.stopPropagation();runAiTask(${t.id})">⚡ AI làm</button>` : ''}${i>0?`<button class="b sm auto" onclick="event.stopPropagation();moveTask(${t.id},'${keys[i-1]}')">←</button>`:''}${i<keys.length-1?`<button class="b sm auto" onclick="event.stopPropagation();moveTask(${t.id},'${keys[i+1]}')">→ ${TS[keys[i+1]]}</button>`:''}</div></div>`; }).join('') + '</div>'; }).join('');
   loadCampList();
+}
+async function runAiTask(tid){
+  try { const r = await api(`/api/tasks/${tid}/run-ai`, J('POST', {})); toast(`⚡ Đã giao Claude Core xử lý (YC #${r.request_id})`); loadTasks(); syncNow(); } catch(e){ toast(e.message); }
 }
 async function moveTask(id, status){ try { await api(`/api/tasks/${id}`, J('PATCH', {status})); loadTasks(); } catch(e){ toast(e.message); } }
 $('#fCampaign').onchange = loadTasks; $('#fAssignee').onchange = loadTasks;
 $('#qAdd').onclick = async () => { const title = $('#qTitle').value.trim(); if (!title) return toast('Nhập tên việc');
-  try { await api('/api/tasks', J('POST', {title, brand_id: BRAND, assignee: $('#qAssignee').value || null, due_date: $('#qDue').value || null}));
+  try { await api('/api/tasks', J('POST', {title, brand_id: BRAND, executor: $('#qExecutor').value || 'human', assignee: $('#qAssignee').value || null, due_date: $('#qDue').value || null}));
     $('#qTitle').value = ''; $('#qDue').value = ''; toast('Đã thêm'); loadTasks(); } catch(e){ toast(e.message); } };
 $('#qTitle').onkeydown = e => { if (e.key === 'Enter') $('#qAdd').click(); };
 const KPIM = {followers_gain:'Follower tăng', posts:'Số bài đã đăng', post_views:'Lượt xem các bài', post_engagement:'Tương tác các bài'};
@@ -1389,7 +1408,7 @@ async function savePostStats(id){ const metrics = {}; ['views','reach','likes','
 
 // ---------------- số liệu ----------------
 async function loadStats(){
-  if (BRAND) loadTracking(BRAND);
+  if (BRAND) { loadTracking(BRAND); loadImprovements(BRAND); }
   $('#apiJobBtn').style.display = Object.values(ACC).some(a => a.stats_source === 'api' || a.demo) ? '' : 'none';
   const days = $('#rDays').value;
   const [r, perf] = await Promise.all([api('/api/report?' + bq(new URLSearchParams({days}))), api('/api/posts/performance?' + bq(new URLSearchParams({days: 30})))]);
@@ -1604,6 +1623,7 @@ async function loadProjectFiles(bid){
 }
 async function loadProject(){
   const b = B(); if (!b.id) return;
+  loadSpec(b.id);
   loadProjectFiles(b.id);
   loadGDrive(b.id);
   loadOAuth(b.id);
@@ -1614,14 +1634,14 @@ async function loadProject(){
   const totalF = ov.followers.reduce((a, f) => a + (f.value||0), 0);
   $('#pjKpis').innerHTML = kcard(b.accounts.length, 'Kênh', 'violet', 'grid') + kcard(num(totalF), 'Tổng follower', 'pink', 'heart')
     + kcard(CAMPS.filter(c => c.status==='active').length, 'Chiến dịch đang chạy', 'cyan', 'flag') + kcard(MEMBERS.length, 'Thành viên', 'green', 'users');
-  $('#pjAccounts').innerHTML = '<table><tr><th>Kênh</th><th>Tên / handle</th><th>Mã kênh</th><th>Cách lấy số liệu</th><th>Follower</th><th>Cập nhật số liệu</th><th>Đăng nhập</th></tr>' +
+  $('#pjAccounts').innerHTML = '<table><tr><th>Kênh</th><th>Tên / handle</th><th>Mã kênh</th><th>Cách lấy số liệu</th><th>Follower</th><th>Cấu hình B3</th><th>Đăng nhập</th></tr>' +
     b.accounts.map(a => { const f = fol[a.account_key];
       return `<tr><td><div style="display:flex;gap:8px;align-items:center">${dot(a.account_key)}${esc(PL[a.platform]||a.platform)}</div></td>
         <td>${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.handle||a.url)}</a>` : esc(a.handle||'—')}</td>
         <td class="small mute">${esc(a.account_key)}</td><td>${chip(a.demo ? 'demo' : a.stats_source, {api:'Tự động (API)', manual:'Nhập tay / CSV / Claude', demo:'Dữ liệu giả'})}</td>
-        <td>${f ? num(f.value) : '—'}</td><td class="small">${a.last_stats_day ? fmtDay(a.last_stats_day) : '<span class="mute">chưa có</span>'}</td>
-        <td><button class="b sm keybtn" onclick="openCred('${a.account_key}')" title="Xem tài khoản đăng nhập"><span class="kd ${CREDS[a.account_key]?.has_password?'':'no'}"></span>🔑 Tài khoản</button></td></tr>`; }).join('') + '</table>' +
-    '<p class="small mute" style="margin-bottom:0">Thêm/bớt kênh hoặc khai báo API: sửa file <code>config/accounts.yaml</code> rồi tải lại trang.</p>';
+        <td>${f ? num(f.value) : '—'}</td>
+        <td><button class="b p sm auto" onclick="openChannelB3('${b.id}','${a.account_key}')">⚙️ Cấu hình B3</button></td>
+        <td><button class="b sm keybtn" onclick="openCred('${a.account_key}')" title="Xem tài khoản đăng nhập"><span class="kd ${CREDS[a.account_key]?.has_password?'':'no'}"></span>🔑 Tài khoản</button></td></tr>`; }).join('') + '</table>';
   $('#kFile').innerHTML = `Lưu ở <code>${esc(kn.knowledge_file)}</code> · Claude đọc phần này trước khi lên kế hoạch và viết nội dung.${isMgr()?'':' Chỉ quản lý được sửa.'}`;
   $('#kView').innerHTML = kn.knowledge.trim() ? md(kn.knowledge) : '<div class="alert">Chưa có thông tin thương hiệu. Claude sẽ chỉ viết khung và đánh dấu [cần thông tin]. Quản lý bấm "Sửa" để điền.</div>';
   $('#kView').classList.remove('hidden'); $('#kEditBox').classList.add('hidden'); $('#kVersions').classList.add('hidden');
@@ -1899,40 +1919,236 @@ function pickProjectFile(){ const f = $('#pjFile'); f.value = ''; f.click(); }
 $('#pjFile').onchange = async e => {
   const file = e.target.files[0]; if (!file) return;
   const fd = new FormData(); fd.append('file', file);
-  if (/\.zip$/i.test(file.name)) toast('Đang tải gói lên…');
+  if (/\.(zip|rar)$/i.test(file.name)) toast('Đang tải & giải nén gói dự án…');
   try { openImport(await api('/api/projects/parse', {method: 'POST', body: fd})); } catch(err){ toast(err.message); }
 };
 let IMPORT_UPLOAD = null;
 const fmtSize = b => b >= 1048576 ? (b/1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b/1024)) + ' KB';
+const SPEC_DEF = [
+  ['industry', 'Ngành hàng / Lĩnh vực', true, 'input', 'vd: F&B, Mỹ phẩm, Nội thất, Thời trang…'],
+  ['target_customers', 'Khách hàng mục tiêu (dự án phục vụ ai?)', true, 'textarea', 'vd: Nữ 22-35 tuổi, nhân viên văn phòng tại TP.HCM & Hà Nội…'],
+  ['products', 'Sản phẩm / Dịch vụ kinh doanh', true, 'textarea', 'vd: Cà phê rang mộc, trà trái cây tươi, bánh ngọt tự làm…'],
+  ['usp', 'Điểm khác biệt (USP) & Ưu điểm nổi bật', false, 'textarea', 'vd: Nguyên liệu hữu cơ 100%, giao nhanh 30 phút…'],
+  ['brand_voice', 'Giọng điệu thương hiệu & Quy tắc', false, 'textarea', 'vd: Thân thiện, gần gũi, xưng mình/bạn, không nói quá…'],
+  ['extra_notes', 'Mô tả tự do / Ghi chú thêm của dự án', false, 'textarea', 'Ghi thêm bất kỳ thông tin nào khác bạn muốn AI nắm…'],
+];
+function renderSpecFieldsHtml(sp, prefix, missSet, bid){
+  return SPEC_DEF.map(([k, lbl, req, tag, ph]) => {
+    const val = (sp && sp[k]) || '';
+    const isMiss = missSet.has(k);
+    const id = prefix + '_' + k;
+    const ctrl = tag === 'input'
+      ? `<input id="${id}" class="${isMiss?'field-miss':''}" value="${esc(val)}" placeholder="${esc(ph)}" oninput="this.classList.remove('field-miss')">`
+      : `<textarea id="${id}" class="${isMiss?'field-miss':''}" style="min-height:${k==='extra_notes'?72:56}px" placeholder="${esc(ph)}" oninput="this.classList.remove('field-miss')">${esc(val)}</textarea>`;
+    return `<div style="margin-top:8px"><div class="row" style="align-items:center;margin-bottom:3px">
+      <label style="margin:0">${esc(lbl)}${req ? ' <span style="color:var(--bad)">*</span>' : ''}${isMiss ? '<span class="miss-tag">⚠ Thiếu — bắt buộc điền</span>' : ''}</label>
+      <span></span>
+      <button type="button" class="b sm auto" onclick="aiFillSpec('${bid||''}',['${k}'],'${prefix}',this)">✨ AI điền ô này</button>
+    </div>${ctrl}</div>`;
+  }).join('');
+}
+function collectSpecFrom(prefix){
+  const out = {};
+  SPEC_DEF.forEach(([k]) => { const el = document.getElementById(prefix + '_' + k); if (el) out[k] = el.value.trim(); });
+  return out;
+}
+async function aiFillSpec(bid, fields, prefix, btn){
+  const cur = collectSpecFrom(prefix);
+  const bname = ($('#imName') && $('#imName').value.trim()) || (B() && B().name) || '';
+  const old = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ AI đang tạo…'; }
+  try {
+    const r = await api('/api/spec/ai-fill', J('POST', {brand_id: bid || null, brand_name: bname, current_spec: cur, fields}));
+    const filled = r.filled || {};
+    let n = 0;
+    Object.entries(filled).forEach(([k, v]) => {
+      const el = document.getElementById(prefix + '_' + k);
+      if (el && v) { el.value = v; el.classList.remove('field-miss'); n++; }
+    });
+    toast(n ? `✨ AI đã tự điền ${n} trường thông tin!` : 'AI chưa có đủ gợi ý, hãy nhập thêm vài từ khóa.');
+  } catch(e){ toast(e.message); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = old; } }
+}
+async function loadSpec(bid){
+  const el = $('#pjSpec'); if (!el) return;
+  let d; try { d = await api(`/api/brands/${bid}/spec`); } catch(e){ el.innerHTML = `<span class="small mute">${esc(e.message)}</span>`; return; }
+  if (B().id !== bid) return;
+  const missSet = new Set((d.missing_fields || []).map(x => x.field));
+  const mgr = isMgr();
+  let h = missSet.size ? `<div class="alert bad" style="margin-bottom:8px">⚠️ Còn thiếu <b>${missSet.size}</b> thông tin bắt buộc (${d.missing_fields.map(x => esc(x.label)).join(', ')}). Điền trực tiếp hoặc bấm <b>✨ AI điền hết các ô thiếu</b>.</div>` : '';
+  h += renderSpecFieldsHtml(d.spec || {}, 'sp', missSet, bid);
+  if (mgr) h += `<div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
+    <button type="button" class="b p auto" onclick="saveSpec('${bid}')">💾 Lưu đặc tả & Nạp context AI (B2)</button>
+    <button type="button" class="b auto" onclick="aiFillSpec('${bid}',null,'sp',this)">✨ AI điền hết các ô trống</button>
+    <span></span></div>`;
+  el.innerHTML = h;
+}
+async function saveSpec(bid){
+  const data = collectSpecFrom('sp');
+  try {
+    const r = await api(`/api/brands/${bid}/spec`, J('PUT', data));
+    toast('✓ Đã lưu đặc tả B1 & nạp bộ nhớ context dự án (B2)!');
+    loadSpec(bid); loadProject();
+  } catch(e){ toast(e.message); }
+}
+// ---- B3: Cấu hình chuyên sâu từng kênh (B3.1 Trend, B3.2 Đối tượng + Confirm, B3.3 Ảnh nhân vật) ----
+async function openChannelB3(bid, accKey){
+  let p; try { p = await api(`/api/brands/${bid}/channels/${encodeURIComponent(accKey)}/profile`); } catch(e){ return toast(e.message); }
+  const mgr = isMgr();
+  const aud = p.audience || {};
+  const linksTxt = (p.trend_links || []).map(x => x.url + (x.note ? ' | ' + x.note : '')).join('\n');
+  const kws = p.trend_keywords || [];
+  const avs = p.avatars || [];
+  let h = `<div class="small mute" style="margin-top:4px">Kênh: <b>${esc(accKey)}</b> · Context riêng của kênh này sẽ được Claude Core dùng khi viết kịch bản & dựng video 24s.</div>`;
+
+  // B3.1 Trend & từ khóa
+  h += `<div class="card" style="margin-top:12px;padding:12px">
+    <div class="row" style="align-items:center"><b class="small">🔥 B3.1 Ý tưởng, Link video xu hướng & Từ khóa nhiều view</b><span></span>
+      ${mgr ? `<button type="button" class="b p sm auto" onclick="aiChTrends('${bid}','${accKey}',this)">✨ AI gợi ý trend & từ khóa</button>` : ''}</div>
+    <label style="margin-top:8px">Link video / bài đăng đang lên xu hướng (mỗi dòng 1 link TikTok/FB, có thể kèm <code>| ghi chú</code>)</label>
+    <textarea id="ch3Links" style="min-height:76px" placeholder="https://www.tiktok.com/@.../video/... | Hook mở đầu rất cuốn&#10;https://www.facebook.com/reel/...">${esc(linksTxt)}</textarea>
+    ${kws.length ? `<div style="margin-top:8px"><div class="small mute" style="margin-bottom:4px">Từ khóa & ý tưởng AI gợi ý:</div><div style="display:flex;flex-wrap:wrap;gap:5px">${kws.map(k => `<span class="chip">${esc(k)}</span>`).join('')}</div></div>` : ''}
+    ${mgr ? `<div class="row" style="margin-top:8px"><button type="button" class="b sm auto" onclick="saveChTrends('${bid}','${accKey}')">💾 Lưu link trend</button><span></span></div>` : ''}
+  </div>`;
+
+  // B3.2 Đối tượng thu hút + Confirm
+  h += `<div class="card" style="margin-top:12px;padding:12px;${p.audience_confirmed ? 'border-color:#86efac' : ''}">
+    <div class="row" style="align-items:center"><b class="small">🎯 B3.2 Đối tượng thu hút của kênh</b>
+      ${p.audience_confirmed ? `<span class="chip s-done">✓ Đã xác nhận (${esc(p.audience_confirmed_by)})</span>` : '<span class="chip s-pending">Chưa xác nhận</span>'}
+      <span></span>
+      ${mgr ? `<button type="button" class="b p sm auto" onclick="aiChAudience('${bid}','${accKey}',this)">✨ AI phân tích đối tượng</button>` : ''}</div>
+    <div class="grid2" style="margin-top:8px">
+      <div><label style="margin-top:4px">Độ tuổi</label><input id="ch3Age" value="${esc(aud.age_range || '')}" placeholder="vd: 22–35 tuổi"></div>
+      <div><label style="margin-top:4px">Giới tính</label><input id="ch3Gen" value="${esc(aud.gender || '')}" placeholder="vd: Nữ 70% / Nam 30%"></div>
+    </div>
+    <label style="margin-top:6px">Ngành nghề (phân cách bằng dấu phẩy)</label>
+    <input id="ch3Occ" value="${esc((aud.occupations || []).join(', '))}" placeholder="vd: Nhân viên văn phòng, chủ shop online…">
+    <label style="margin-top:6px">Sở thích</label>
+    <input id="ch3Int" value="${esc((aud.interests || []).join(', '))}" placeholder="vd: Làm đẹp, review đồ tiện ích, săn deal…">
+    <label style="margin-top:6px">Tóm tắt & góc tiếp cận</label>
+    <textarea id="ch3Sum" style="min-height:54px">${esc(aud.summary || '')}</textarea>
+    ${mgr ? `<div class="row" style="margin-top:8px"><button type="button" class="b ok sm auto" onclick="confirmChAudience('${bid}','${accKey}')">✓ Xác nhận đối tượng thu hút</button><span></span></div>` : ''}
+  </div>`;
+
+  // B3.3 Ảnh nhân vật đại diện
+  h += `<div class="card" style="margin-top:12px;padding:12px">
+    <div class="row" style="align-items:center"><b class="small">🧑 B3.3 Ảnh nhân vật đại diện kênh (nguyên liệu dựng ảnh Higgfields / ChatGPT / Flow)</b><span></span>
+      ${mgr ? `<button type="button" class="b p sm auto" onclick="uploadChAvatar('${bid}','${accKey}')">⬆ Upload ảnh nhân vật</button>` : ''}</div>
+    ${avs.length ? `<div class="av-grid">${avs.map(a => `<div class="av-card"><img src="${esc(a.url)}" alt="${esc(a.filename)}"><div class="small" style="margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.filename)}">${esc(a.filename)}</div>${mgr ? `<button type="button" class="b sm danger" style="margin-top:4px;width:100%" onclick="delChAvatar('${bid}','${accKey}','${a.id}')">Xóa</button>` : ''}</div>`).join('')}</div>`
+      : '<div class="small mute" style="margin-top:6px">Chưa có ảnh nhân vật đại diện. Bấm <b>⬆ Upload ảnh nhân vật</b> để nạp làm ảnh gốc cho các video của kênh.</div>'}
+  </div>`;
+  openDrawer(`⚙️ Cấu hình kênh B3: ${accKey}`, h, true, true);
+}
+async function saveChTrends(bid, accKey){
+  const lines = ($('#ch3Links').value || '').split('\n').map(s => s.trim()).filter(Boolean).map(l => {
+    const [u, ...rest] = l.split('|'); return {url: u.trim(), note: rest.join('|').trim()};
+  });
+  try { await api(`/api/brands/${bid}/channels/${encodeURIComponent(accKey)}/trends`, J('PUT', {trend_links: lines})); toast('✓ Đã lưu link trend'); openChannelB3(bid, accKey); } catch(e){ toast(e.message); }
+}
+async function aiChTrends(bid, accKey, btn){
+  const old = btn.textContent; btn.disabled = true; btn.textContent = '⏳ Đang phân tích…';
+  try { await api(`/api/brands/${bid}/channels/${encodeURIComponent(accKey)}/trends/suggest`, J('POST', {})); toast('✨ Đã gợi ý trend & từ khóa!'); openChannelB3(bid, accKey); } catch(e){ toast(e.message); btn.disabled = false; btn.textContent = old; }
+}
+async function aiChAudience(bid, accKey, btn){
+  const old = btn.textContent; btn.disabled = true; btn.textContent = '⏳ Đang phân tích…';
+  try { await api(`/api/brands/${bid}/channels/${encodeURIComponent(accKey)}/audience/analyze`, J('POST', {})); toast('✨ AI đã phân tích đối tượng — hãy kiểm tra & bấm Xác nhận'); openChannelB3(bid, accKey); } catch(e){ toast(e.message); btn.disabled = false; btn.textContent = old; }
+}
+async function confirmChAudience(bid, accKey){
+  const split = s => (s || '').split(',').map(x => x.trim()).filter(Boolean);
+  const audience = {
+    age_range: $('#ch3Age').value.trim(), gender: $('#ch3Gen').value.trim(),
+    occupations: split($('#ch3Occ').value), interests: split($('#ch3Int').value),
+    summary: $('#ch3Sum').value.trim(),
+  };
+  try { await api(`/api/brands/${bid}/channels/${encodeURIComponent(accKey)}/audience/confirm`, J('POST', {audience})); toast('✓ Đã xác nhận đối tượng thu hút cho kênh!'); openChannelB3(bid, accKey); } catch(e){ toast(e.message); }
+}
+function uploadChAvatar(bid, accKey){
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    const fd = new FormData(); fd.append('file', f);
+    try { await api(`/api/brands/${bid}/channels/${encodeURIComponent(accKey)}/avatars`, {method: 'POST', body: fd}); toast('✓ Đã upload ảnh nhân vật đại diện!'); openChannelB3(bid, accKey); } catch(e){ toast(e.message); }
+  };
+  inp.click();
+}
+async function delChAvatar(bid, accKey, aid){
+  if (!confirm('Xóa ảnh nhân vật này?')) return;
+  try { await api(`/api/brands/${bid}/channels/${encodeURIComponent(accKey)}/avatars/${aid}`, {method: 'DELETE'}); openChannelB3(bid, accKey); } catch(e){ toast(e.message); }
+}
+// ---- B13-B14: Đề xuất cải tiến kênh & Chốt giao tool chạy bán tự động ----
+async function loadImprovements(bid){
+  const el = $('#pjImps'); if (!el) return;
+  let d; try { d = await api(`/api/brands/${bid}/improvements`); } catch(e){ el.innerHTML = `<span class="small mute">${esc(e.message)}</span>`; return; }
+  if (B().id !== bid) return;
+  const items = d.items || [], mgr = isMgr();
+  let h = `<div class="row" style="gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap">
+    ${mgr ? `<button class="b p sm auto" onclick="proposeImps('${bid}',this)">✨ AI đề xuất cải tiến kênh (B13)</button>` : ''}
+    <span class="small mute">Gồm gợi ý share/tham gia group FB cùng chủ đề (chạy bán tự động chậm, giới hạn an toàn/ngày) & tận dụng AI nền tảng dựng kịch bản.</span><span></span></div>`;
+  if (!items.length) { el.innerHTML = h + '<div class="small mute">Chưa có đề xuất cải tiến nào. Bấm nút trên để AI phân tích & đề xuất.</div>'; return; }
+  const stMap = {proposed:'Chờ duyệt (B14)', running:'Đang chạy bán tự động', done:'Đã hoàn thành', rejected:'Đã bỏ qua'};
+  h += items.map(it => `<div class="card" style="padding:10px 12px;margin-bottom:8px;${it.status==='running'?'border-color:#93c5fd':''}">
+    <div class="row" style="align-items:center;gap:6px">
+      <span class="chip">${esc(it.category_label)}</span>
+      ${it.account_key ? `<span class="small mute">${esc(it.account_key)}</span>` : ''}
+      <b>${esc(it.title)}</b>
+      <span></span>
+      <span class="chip s-${it.status==='running'?'processing':it.status==='done'?'done':it.status==='rejected'?'error':'pending'}">${esc(stMap[it.status]||it.status)}</span>
+    </div>
+    <div class="small pre" style="margin-top:6px;color:#334155">${esc(it.detail)}</div>
+    <div class="row" style="margin-top:8px;gap:6px;align-items:center;flex-wrap:wrap">
+      <span class="small mute">Giới hạn an toàn: <b>${it.daily_limit}/ngày</b>${it.request_id ? ` · <a href="#requests" onclick="showTab('requests');return false">Xem YC #${it.request_id}</a>` : ''}</span>
+      <span></span>
+      ${mgr && it.status==='proposed' ? `<button class="b ok sm auto" onclick="approveImp('${bid}',${it.id})">✓ Chốt & Yêu cầu tool làm (B14)</button><button class="b sm auto danger" onclick="rejectImp('${bid}',${it.id})">✕ Bỏ qua</button>` : ''}
+      ${mgr && it.status!=='proposed' ? `<button class="b sm auto danger" onclick="delImp('${bid}',${it.id})">Xóa</button>` : ''}
+    </div></div>`).join('');
+  el.innerHTML = h;
+}
+async function proposeImps(bid, btn){
+  const old = btn.textContent; btn.disabled = true; btn.textContent = '⏳ AI đang đề xuất…';
+  try { const r = await api(`/api/brands/${bid}/improvements/propose`, J('POST', {})); toast(`✨ Đã tạo ${(r.created||[]).length} đề xuất cải tiến (B13)`); loadImprovements(bid); } catch(e){ toast(e.message); btn.disabled = false; btn.textContent = old; }
+}
+async function approveImp(bid, iid){
+  const note = prompt('Ghi chú thêm cho Claude Core khi chạy đề xuất cải tiến này (có thể để trống):') || '';
+  try { const r = await api(`/api/brands/${bid}/improvements/${iid}/approve`, J('POST', {note})); toast(`✓ Đã chốt B14 & gửi Claude Core chạy bán tự động (YC #${r.request_id})`); loadImprovements(bid); syncNow(); } catch(e){ toast(e.message); }
+}
+async function rejectImp(bid, iid){ await api(`/api/brands/${bid}/improvements/${iid}/reject`, J('POST', {})); loadImprovements(bid); }
+async function delImp(bid, iid){ if (!confirm('Xóa đề xuất này?')) return; await api(`/api/brands/${bid}/improvements/${iid}`, {method:'DELETE'}); loadImprovements(bid); }
+
 function openImport(d){
   const ex = d.existing; IMPORT_UPLOAD = d.zip ? d.zip.upload_id : null;
-  openModal(ex ? `Cập nhật dự án "${ex.name}"` : 'Kiểm tra dự án trước khi thêm', '📄', `
-    <p class="small mute" style="margin:8px 0 0">Đọc từ file <b>${esc(d.filename)}</b>. Kiểm tra từng mục, sai thì sửa trực tiếp, đúng thì bấm <b>Xác nhận</b>.</p>
-    ${d.zip ? `<div class="imp-note"><b>Gói tài nguyên:</b> ${num(d.zip.files)} file · ${fmtSize(d.zip.size)}${d.zip.md_name ? ` · thông tin dự án lấy từ <code>${esc(d.zip.md_name)}</code>` : ' · <b>không có file .md</b> (nên thêm file du_an.md mô tả dự án và cách sản xuất)'}
-      <div class="small" style="margin-top:4px">${d.zip.folders.map(f => `<code>${esc(f.name)}</code> ${f.files} file`).join(' · ')}</div>
-      ${d.zip.skipped_secrets.length ? `<div class="small" style="margin-top:4px">🔒 Bỏ qua file khóa bí mật (không lưu lên hub): ${d.zip.skipped_secrets.map(esc).join(', ')}</div>` : ''}
-      ${d.existing ? '<div class="small" style="margin-top:4px">Tài nguyên cũ của dự án sẽ được thay bằng gói này (bản cũ giữ lại 1 bản trên máy chủ).</div>' : ''}</div>` : ''}
-    ${d.issues && d.issues.errors.length ? `<div class="imp-note" style="border-color:var(--bad)"><b>Cần sửa trước khi xác nhận</b> (sửa trực tiếp bên dưới, hoặc nhờ Claude sửa file du_an.md rồi import lại):<ul style="margin:4px 0 0;padding-left:18px">${d.issues.errors.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
-    ${d.issues && d.issues.warnings.length ? `<div class="imp-note small"><b>Lưu ý:</b><ul style="margin:4px 0 0;padding-left:18px">${d.issues.warnings.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
-    ${ex ? `<div class="imp-note">Đã có dự án tên này. Xác nhận sẽ <b>cập nhật</b> kênh và thông tin dự án (bản cũ được lưu lại).</div>` : ''}
-    ${!d.name ? `<div class="imp-note">Không thấy tên dự án trong file (dòng đầu dạng <code># Tên dự án</code>). Hãy nhập tên bên dưới.</div>` : ''}
-    <label style="margin-top:12px">Tên dự án</label><input id="imName" value="${esc(d.name)}" placeholder="vd: Cà phê Mộc">
-    <label style="margin-top:14px">Kênh mạng xã hội</label>
-    <table class="imp-tbl"><tr><th style="width:40px">Có</th><th style="width:110px">Kênh</th><th>Link / tên kênh</th><th style="width:110px"></th></tr>
+  const sp = d.spec || {};
+  const missSet = new Set((d.missing_fields || []).map(x => x.field));
+  openModal(ex ? `Cập nhật dự án "${ex.name}"` : 'Kiểm tra & bổ sung đặc tả dự án (B1)', '📄', `
+    <p class="small mute" style="margin:8px 0 0">Đọc từ file <b>${esc(d.filename)}</b>. Các ô <b style="color:var(--bad)">viền đỏ</b> đang bị thiếu thông tin — bắt buộc điền đủ hoặc bấm <b>✨ AI điền hết ô thiếu</b> trước khi lưu.</p>
+    ${d.zip ? `<div class="imp-note"><b>Gói tài nguyên:</b> ${num(d.zip.files)} file · ${fmtSize(d.zip.size)}${d.zip.md_name ? ` · thông tin lấy từ <code>${esc(d.zip.md_name)}</code>` : ' · <b>chưa có file .md</b>'}</div>` : ''}
+    ${missSet.size ? `<div class="alert bad" style="margin-top:8px">⚠️ Thiếu <b>${missSet.size}</b> mục bắt buộc: ${(d.missing_fields||[]).map(x => esc(x.label)).join(', ')}. <button type="button" class="b sm p auto" style="margin-left:8px" onclick="aiFillSpec('',null,'imsp',this)">✨ AI điền hết ô thiếu</button></div>` : ''}
+    ${ex ? `<div class="imp-note">Đã có dự án tên này. Xác nhận sẽ <b>cập nhật</b> dự án đó.</div>` : ''}
+    <label style="margin-top:10px">Tên dự án <span style="color:var(--bad)">*</span></label><input id="imName" class="${!d.name?'field-miss':''}" value="${esc(d.name)}" placeholder="vd: Cà phê Mộc">
+    ${renderSpecFieldsHtml(sp, 'imsp', missSet, '')}
+    <label style="margin-top:14px">Hệ thống kênh mạng xã hội <span style="color:var(--bad)">*</span>${missSet.has('accounts') ? '<span class="miss-tag">⚠ Chọn ít nhất 1 kênh</span>' : ''}</label>
+    <table class="imp-tbl ${missSet.has('accounts')?'field-miss':''}"><tr><th style="width:40px">Có</th><th style="width:110px">Kênh</th><th>Link / tên kênh</th><th style="width:110px"></th></tr>
     ${d.channels.map(c => `<tr><td><input type="checkbox" id="imc_${c.platform}" ${c.on ? 'checked' : ''}></td>
       <td><b>${PL[c.platform]}</b></td>
       <td><input id="imh_${c.platform}" value="${esc(c.handle || '')}" placeholder="(không bắt buộc)" oninput="if(this.value) $('#imc_${c.platform}').checked = true"></td>
       <td class="small">${c.from_file ? '<span class="chip s-done">từ file</span>' : c.on ? '<span class="chip">đã có</span>' : '<span class="mute">không có</span>'}</td></tr>`).join('')}
     </table>
-    <label style="margin-top:14px">Thông tin dự án (Claude đọc phần này khi làm việc)</label>
-    <textarea id="imKn" rows="14" style="font-family:ui-monospace,Consolas,monospace;font-size:12.5px">${esc(d.knowledge)}</textarea>
+    <details style="margin-top:12px"><summary class="small mute" style="cursor:pointer">Nội dung file gốc (.md)</summary>
+      <textarea id="imKn" rows="8" style="font-family:ui-monospace,Consolas,monospace;font-size:12.5px;margin-top:6px">${esc(d.knowledge)}</textarea>
+    </details>
     <div style="display:flex;gap:8px;margin-top:16px"><button class="b p" onclick="confirmImport()">✔ Xác nhận${ex ? ' cập nhật' : ' thêm dự án'}</button><button class="b" onclick="closeModal()">Huỷ</button></div>`);
   $('#modal').classList.add('wide');
 }
 async function confirmImport(){
-  const body = {name: $('#imName').value.trim(), knowledge: $('#imKn').value,
-    channels: EDIT_PL.filter(k => $('#imc_' + k).checked).map(k => ({platform: k, handle: $('#imh_' + k).value.trim()})), upload_id: IMPORT_UPLOAD};
-  if (!body.name) return toast('Nhập tên dự án');
+  const spec = collectSpecFrom('imsp');
+  const channels = EDIT_PL.filter(k => $('#imc_' + k).checked).map(k => ({platform: k, handle: $('#imh_' + k).value.trim()}));
+  const body = {name: $('#imName').value.trim(), knowledge: $('#imKn').value, channels, spec, upload_id: IMPORT_UPLOAD};
+  if (!body.name) { $('#imName').classList.add('field-miss'); return toast('Nhập tên dự án'); }
+  const miss = SPEC_DEF.filter(([k, , req]) => req && !spec[k]);
+  if (miss.length) {
+    miss.forEach(([k]) => { const el = document.getElementById('imsp_' + k); if (el) el.classList.add('field-miss'); });
+    return toast('Còn thiếu ô bắt buộc: ' + miss.map(x => x[1]).join(', ') + ' (hãy điền hoặc bấm ✨ AI điền)');
+  }
+  if (!channels.length) return toast('Chọn ít nhất 1 kênh mạng xã hội');
   if (IMPORT_UPLOAD) toast('Đang lưu tài nguyên…');
   try {
     const r = await api('/api/projects/import', J('POST', body));
@@ -2289,7 +2505,7 @@ async function openMediaComposer(opts){
   h += `<div class="grid2" style="margin-top:10px">
     ${kind === 'video' ? `<div><label>Mục đích</label><select id="mcGoal" onchange="refreshMediaQuote()">${opt(o.goals, 'auto')}</select></div>
     <div><label>Nền tảng (tự chọn khổ)</label><select id="mcPlat" onchange="refreshMediaQuote()">${opt(o.platforms, 'auto')}</select></div>
-    <div><label>Độ dài</label><select id="mcDur" onchange="refreshMediaQuote()">${o.durations.map(d => `<option value="${d}" ${d===15?'selected':''}>${d} giây</option>`).join('')}</select></div>
+    <div><label>Độ dài (mặc định 24s)</label><select id="mcDur" onchange="refreshMediaQuote()">${o.durations.map(d => `<option value="${d}" ${d===24?'selected':''}>${d} giây</option>`).join('')}</select></div>
     <div><label>Phong cách</label><select id="mcStyle" onchange="refreshMediaQuote()">${opt(o.styles, 'auto')}</select></div>
     <div><label>Nhạc nền</label><select id="mcMusic" onchange="refreshMediaQuote()">${opt(o.musics, 'auto')}</select></div>
     <div><label>Chất lượng</label><select id="mcQual" onchange="refreshMediaQuote()">${opt(o.qualities, 'standard')}</select></div>` : ''}
@@ -2507,11 +2723,16 @@ async function openFlowPopup(type, id, mode){
 
     if (kind === 'video') {
       isWide = true;
-      const vSide = `<div class="fl-vside"><div class="flhd" style="margin-top:10px"><label>🎬 Xem trước video</label></div>
+      const vJob = vids[0] || null;
+      const vSide = `<div class="fl-vside"><div class="flhd" style="margin-top:10px"><label>🎬 Xem trước & Kiểm duyệt video (B10)</label>${vJob && vJob.status==='approved' ? '<span class="chip s-done">✓ Đã chốt video</span>' : ''}</div>
         ${vLatest
           ? `<video controls src="/api/media/assets/${vLatest.asset_id}" style="width:100%;max-height:520px;border-radius:12px;background:#000"></video>
-             <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap"><a class="b sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video</a>${mgr ? `<button type="button" class="b p sm auto" onclick="flConfirmAndExportVideo()">✨ Tạo lại</button><button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button>` : ''}<span></span></div>`
-          : `<div class="fl-vblank"><div class="small">Chưa có video — chọn giọng đọc bên trái rồi bấm xuất video</div>${mgr ? `<div class="row" style="gap:6px;justify-content:center"><button type="button" class="b p sm auto" onclick="flConfirmAndExportVideo()">🎬 Xuất video</button><button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button></div>` : ''}</div>`}</div>`;
+             <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+               ${mgr && vJob && vJob.status!=='approved' ? `<button type="button" class="b ok sm auto" onclick="approveMediaJob(${vJob.id},${vLatest.n}).then(()=>openFlowPopup('${type}',${id},'content'))">✓ Chốt video (B10)</button>` : ''}
+               ${mgr ? `<button type="button" class="b sm auto" onclick="flRequestVideoRedo('${type}',${id})">↻ Yêu cầu tạo lại</button>` : ''}
+               <a class="b sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video</a>
+               ${mgr ? `<button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button>` : ''}<span></span></div>`
+          : `<div class="fl-vblank"><div class="small">Chưa có video (mặc định 24s) — chọn giọng đọc bên trái rồi bấm xuất video</div>${mgr ? `<div class="row" style="gap:6px;justify-content:center"><button type="button" class="b p sm auto" onclick="flConfirmAndExportVideo()">🎬 Xuất video 24s</button><button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button></div>` : ''}</div>`}</div>`;
       h += `<div class="fl-vsplit"><div>${bodyL}</div>${vSide}</div>`;
     } else {
       h += bodyL;
@@ -2529,10 +2750,21 @@ async function openFlowPopup(type, id, mode){
         <button type="button" class="b sm auto" onclick="openMediaComposer({kind:'voice'${widRef ? `,work_id:${widRef}` : ''}})">🎙️ ${aLatest ? 'Tạo lại giọng' : 'Tạo giọng'}</button>
         <button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">🎬 ${vLatest ? 'Tạo lại video' : 'Tạo video'}</button>` : ''}</div></div>`;
     if (vLatest) h += `<video controls src="/api/media/assets/${vLatest.asset_id}" style="width:100%;max-height:360px;border-radius:8px;background:#000;margin-top:6px"></video>
-      <div class="row" style="margin-top:8px;gap:8px"><a class="b p sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video (.mp4)</a>${st.gdrive_connected && mgr ? `<button type="button" class="b sm auto" onclick="gdriveExportMedia('${st.brand_id}',${vLatest.asset_id})">☁️ Lưu lên Drive</button>` : ''}<span></span></div>`;
+      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><a class="b p sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video (.mp4)</a>
+        ${mgr && vids[0] && vids[0].status!=='approved' ? `<button type="button" class="b ok sm auto" onclick="approveMediaJob(${vids[0].id},${vLatest.n}).then(()=>openFlowPopup('${type}',${id},'publish'))">✓ Chốt video (B10)</button>` : ''}
+        ${st.gdrive_connected && mgr ? `<button type="button" class="b sm auto" onclick="gdriveExportMedia('${st.brand_id}',${vLatest.asset_id})">☁️ Lưu lên Drive</button>` : ''}<span></span></div>`;
     else h += `<div class="small mute" style="margin-top:4px">Chưa có file video. Bấm "🎬 Tạo video" hoặc "⬆ Tải video/audio" để gắn file đã tạo xong cho cả team xem.</div>`;
     if (aLatest) h += `<audio controls src="/api/media/assets/${aLatest.asset_id}" style="width:100%;margin-top:8px"></audio>
       <div class="row" style="margin-top:4px;gap:8px"><a class="b sm auto" href="/api/media/assets/${aLatest.asset_id}?download=1" download>⬇ Tải giọng đọc (.mp3)</a><span></span></div>`;
+    const vObj = vids[0] || null;
+    const vVoiceObj = (VOICES_LIST || []).find(x => x.id === (d.voice_id || (vObj && vObj.config && vObj.config.voice_id)));
+    h += `<div class="small" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0">
+      <b>📊 Bảng thông tin xuất video (B11):</b>
+      Thời lượng: <b>${(vLatest && vLatest.duration_sec) || (vObj && vObj.config && vObj.config.duration) || 24}s</b> ·
+      Giọng đọc: <b>${esc(vVoiceObj ? vVoiceObj.name : (d.voice_id || 'Microsoft Edge'))}</b> ·
+      Trạng thái video: <b>${vObj ? (vObj.status==='approved'?'✓ Đã chốt':'Chờ duyệt B10') : 'Chưa xuất'}</b> ·
+      Tiêu hao: <b>${vLatest ? (vLatest.credits ? vLatest.credits + ' credit' : '0 credit (nội bộ)') : '0 credit'}</b>
+    </div>`;
     h += `</div>`;
 
     h += `<div class="flhd"><label>📝 Caption</label>${flRegenBtns('caption', "copyText($('#flCap').value)")}</div>
@@ -2593,6 +2825,18 @@ async function flPreviewVoice(btn){
   // Ưu tiên đọc thử câu Hook hoặc vài dòng đầu của kịch bản
   const sample = (hook || scr.replace(/^(Cảnh \d+[^:\n]*:|-\s*(Hình|Chữ)\s*:.*)$/gim, '').replace(/-\s*Lời đọc\s*:\s*/gi, '').trim()).slice(0, 220);
   return playVoicePreview('flVoice', 'flVoiceAud', btn, sample);
+}
+async function flRequestVideoRedo(type, id){
+  const fb = prompt('Nhập góp ý để AI tạo lại video (vd: đổi cảnh mở đầu rõ sản phẩm hơn, nhịp nhanh hơn, giữ 24s):');
+  if (fb === null || !fb.trim()) return;
+  try {
+    await api('/api/requests', J('POST', {
+      brand_id: FL_ST.brand_id, kind: 'video',
+      text: `[B10 Yêu cầu tạo lại video cho ${type} #${id}: ${FL_ST.title}]\nGóp ý cần sửa: ${fb.trim()}\nGiọng đọc đã chọn: ${FL_ST.data && FL_ST.data.voice_id || 'Microsoft Edge'}`,
+    }));
+    toast('↻ Đã gửi yêu cầu tạo lại video cho Claude Core!');
+    closeDrawer(); showTab('requests');
+  } catch(e){ toast(e.message); }
 }
 async function flConfirmAndExportVideo(){
   if (!FL_ST) return;

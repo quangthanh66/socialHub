@@ -147,23 +147,24 @@ def get_task(task_id: int) -> dict:
 @mcp.tool()
 def create_task(title: str, brand_id: str, description: str = "", campaign_id: int = 0, account_key: str = "",
                 assignee: str = "", due_date: str = "", priority: str = "normal", content_id: int = 0,
-                request_id: int = 0) -> dict:
+                request_id: int = 0, executor: str = "human") -> dict:
     """Tạo công việc. due_date YYYY-MM-DD. priority: low, normal, high. content_id = bài mà việc này chuẩn bị cho.
+    executor: 'ai' (việc AI tự làm: viết kịch bản, tạo ảnh/video, nghiên cứu trend) hoặc 'human' (nhân sự làm).
     assignee phải là thành viên có trong list_members."""
     return _req("POST", "/api/tasks", json=_clean({
         "title": title, "description": description, "brand_id": brand_id, "account_key": account_key,
         "assignee": assignee, "due_date": due_date, "priority": priority, "campaign_id": campaign_id,
-        "content_id": content_id, "request_id": request_id}))
+        "content_id": content_id, "request_id": request_id, "executor": executor}))
 
 
 @mcp.tool()
 def update_task(task_id: int, status: str = "", title: str = "", description: str = "", assignee: str = "",
-                due_date: str = "", priority: str = "", result: str = "", link: str = "") -> dict:
+                due_date: str = "", priority: str = "", result: str = "", link: str = "", executor: str = "") -> dict:
     """Cập nhật công việc. Chỉ truyền trường cần đổi. status: todo, doing, review (không được 'done').
-    result = sản phẩm bạn làm ra (caption, kịch bản, brief...)."""
+    executor: 'ai' hoặc 'human'. result = sản phẩm bạn làm ra (caption, kịch bản, brief...)."""
     return _req("PATCH", f"/api/tasks/{task_id}", json=_clean({
         "status": status, "title": title, "description": description, "assignee": assignee,
-        "due_date": due_date, "priority": priority, "result": result, "link": link}))
+        "due_date": due_date, "priority": priority, "result": result, "link": link, "executor": executor}))
 
 
 # ---- Lịch nội dung ----
@@ -429,6 +430,19 @@ def download_project_files(brand_id: str, folder: str = "") -> dict:
             target.write_bytes(z.read(i))
             n += 1
     return {"ok": True, "folder": str(root), "files": n}
+
+
+@mcp.tool()
+def get_channel_profile(brand_id: str, account_key: str) -> dict:
+    """Đọc cấu hình chuyên sâu của 1 kênh (B3): link trend & từ khóa (B3.1), đối tượng thu hút đã xác nhận (B3.2),
+    và đường dẫn local_path các ảnh nhân vật đại diện kênh trên máy chủ (B3.3) để dựng ảnh/video."""
+    return _req("GET", f"/api/brands/{brand_id}/channels/{account_key}/profile")
+
+
+@mcp.tool()
+def list_improvements(brand_id: str) -> list:
+    """Danh sách đề xuất cải tiến kênh (B13-B14): share/tham gia group FB cùng chủ đề, tối ưu kịch bản bằng AI nền tảng."""
+    return _req("GET", f"/api/brands/{brand_id}/improvements")
 
 
 @mcp.tool()

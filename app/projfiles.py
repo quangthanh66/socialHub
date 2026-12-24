@@ -107,16 +107,49 @@ def _pick_md(z, items):
     return n, read(i)
 
 
+def _convert_rar_to_zip(rar_path, zip_path):
+    """Giải nén .rar bằng 7-Zip hoặc UnRAR/WinRAR có sẵn trên máy rồi đóng lại thành .zip chuẩn."""
+    import subprocess
+    import tempfile
+    cands = [
+        shutil.which("7z"),
+        r"C:\Program Files\7-Zip\7z.exe",
+        r"C:\Program Files (x86)\7-Zip\7z.exe",
+        shutil.which("unrar"),
+        r"C:\Program Files\WinRAR\UnRAR.exe",
+        r"C:\Program Files (x86)\WinRAR\UnRAR.exe",
+        r"C:\Program Files\WinRAR\WinRAR.exe",
+    ]
+    exe = next((p for p in cands if p and Path(p).is_file()), None)
+    if not exe:
+        raise ZipError("Máy chủ chưa có 7-Zip hoặc WinRAR để giải nén file .rar. Hãy cài 7-Zip (winget install 7zip.7zip) hoặc nén lại thành .zip.")
+    with tempfile.TemporaryDirectory(prefix="sh_rar_") as td:
+        if "7z" in Path(exe).name.lower():
+            cmd = [exe, "x", "-y", f"-o{td}", str(rar_path)]
+        else:
+            cmd = [exe, "x", "-y", str(rar_path), str(td) + os.sep]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+        if r.returncode != 0:
+            raise ZipError(f"Không giải nén được file .rar: {(r.stderr or r.stdout)[-200:]}")
+        root = Path(td)
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for fp in root.rglob("*"):
+                if fp.is_file():
+                    zf.write(fp, fp.relative_to(root).as_posix())
+
+
 def save_upload(fileobj, filename):
-    """Lưu file tải lên vào data/uploads (đọc từng khúc, không nạp hết vào RAM). Trả upload_id."""
+    """Lưu file tải lên (.zip hoặc .rar) vào data/uploads. Trả upload_id."""
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     for old in UPLOAD_DIR.glob("*.zip"):                    # dọn file tạm quá 1 ngày
         if time.time() - old.stat().st_mtime > 86400:
             old.unlink(missing_ok=True)
     uid = secrets.token_hex(12)
-    path = UPLOAD_DIR / f"{uid}.zip"
+    is_rar = (filename or "").lower().endswith(".rar")
+    raw_path = UPLOAD_DIR / f"{uid}{'.rar' if is_rar else '.zip'}"
+    zip_path = UPLOAD_DIR / f"{uid}.zip"
     size, limit = 0, MAX_ZIP_MB * 1024 * 1024
-    with open(path, "wb") as f:
+    with open(raw_path, "wb") as f:
         while True:
             chunk = fileobj.read(1024 * 1024)
             if not chunk:
@@ -124,9 +157,14 @@ def save_upload(fileobj, filename):
             size += len(chunk)
             if size > limit:
                 f.close()
-                path.unlink(missing_ok=True)
+                raw_path.unlink(missing_ok=True)
                 raise ZipError(f"File quá lớn (tối đa {MAX_ZIP_MB} MB)")
             f.write(chunk)
+    if is_rar:
+        try:
+            _convert_rar_to_zip(raw_path, zip_path)
+        finally:
+            raw_path.unlink(missing_ok=True)
     (UPLOAD_DIR / f"{uid}.json").write_text(json.dumps({"filename": filename}), encoding="utf-8")
     return uid
 

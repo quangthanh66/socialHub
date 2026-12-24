@@ -130,7 +130,7 @@ PLATFORMS = {
     "youtube": {"label": "YouTube ngang (16:9)", "ratio": "16:9"},
 }
 
-DURATIONS = [15, 30, 60]
+DURATIONS = [15, 24, 30, 60]
 
 STYLES = {
     "auto": {"label": "Để tool chọn", "prompt": "clean modern commercial look, natural lighting, sharp focus"},
@@ -423,7 +423,7 @@ def normalize_config(kind, cfg, text=""):
         dur = int(c.get("duration") or 0) or estimate_voice_seconds(text)
         dur = max(5, min(180, dur))
     else:
-        dur = int(c.get("duration") or 15)
+        dur = int(c.get("duration") or 24)
         if dur not in DURATIONS:
             dur = min(DURATIONS, key=lambda x: abs(x - dur))
     return {

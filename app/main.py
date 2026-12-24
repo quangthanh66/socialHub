@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import accounts, ai, auth, backup, billing, claude_runner, gdrive, jobs, learning, mailer, media, oauth, ops, payos, updater, vault
+from . import accounts, ai, auth, backup, billing, claude_runner, gdrive, jobs, learning, mailer, media, oauth, ops, payos, updater, vault, workflow
 from . import posts as posts_mod
 from . import projfiles
 from . import browser_collect
@@ -30,7 +30,7 @@ from .config import (BASE_DIR, DATA_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, INTE
 from .db import execute, kv_get, kv_set, log, now_iso, one, query, save_stat
 from .platforms import all_adapters
 
-VERSION = "3.7.0"
+VERSION = "3.8.0"
 _STARTED_AT = time.time()
 ND = "deleted_at IS NULL"          # chưa bị xóa (xóa mềm -> thùng rác)
 TRASH_DAYS = 30
@@ -1206,7 +1206,8 @@ class ImportConfirmIn(BaseModel):
     name: str
     channels: list[ChannelIn] = []
     knowledge: str = ""
-    upload_id: Optional[str] = None      # import bằng .zip: tài nguyên đi kèm
+    upload_id: Optional[str] = None      # import bằng .zip/.rar: tài nguyên đi kèm
+    spec: Optional[dict] = None          # đặc tả B1 (bắt buộc đủ các trường yêu cầu)
 
 
 def _find_by_name(data, name, ws):
@@ -1216,33 +1217,41 @@ def _find_by_name(data, name, ws):
 
 @app.post("/api/projects/parse")
 async def parse_project_file(request: Request, file: UploadFile = File(...)):
-    """Bước 1: đọc file .md hoặc .zip (md + tài nguyên), CHƯA lưu gì. Trả về tên, kênh, nội dung để kiểm tra/sửa."""
+    """Bước 1: đọc file .md, .zip hoặc .rar (md + tài nguyên), CHƯA lưu gì. Trả về tên, kênh, đặc tả B1 & các ô thiếu."""
     if is_claude(request):
         raise HTTPException(403, "Claude không thêm dự án")
-    if (file.filename or "").lower().endswith(".zip"):
+    fname = (file.filename or "").lower()
+    if fname.endswith((".zip", ".rar")):
         try:
             uid = await run_in_threadpool(projfiles.save_upload, file.file, file.filename)
             z = await run_in_threadpool(projfiles.inspect, uid)
         except projfiles.ZipError as e:
             raise HTTPException(400, str(e))
         text = z.pop("md_text") or ""
-        base = re.sub(r"\.zip$", "", file.filename, flags=re.I)
+        base = re.sub(r"\.(zip|rar)$", "", file.filename, flags=re.I)
         out = _project_preview(text, z["md_name"] or base, z["md_name"] or "", ws=auth.current_ws(request))
         if not out["name"]:
             out["name"] = base.replace("_", " ").replace("-", " ").strip()
             out["existing"] = _existing_brief(out["name"], auth.current_ws(request))
         out["zip"] = {"upload_id": uid, **z}
+        spec = workflow.parse_spec_from_markdown(text)
+        out["spec"] = spec
+        out["missing_fields"] = workflow.missing_spec_fields(spec, {c["platform"]: c for c in (out.get("channels") or [])})
         return out
     raw = await file.read(300_001)
     if len(raw) > 300_000:
         raise HTTPException(400, "File quá lớn (tối đa 300 KB)")
-    if not (file.filename or "").lower().endswith((".md", ".txt", ".markdown")):
-        raise HTTPException(400, "Chỉ nhận file .md")
+    if not fname.endswith((".md", ".txt", ".markdown")):
+        raise HTTPException(400, "Chỉ nhận file .zip, .rar, .md hoặc .txt")
     try:
         text = raw.decode("utf-8-sig").replace("\r\n", "\n")
     except UnicodeDecodeError:
         raise HTTPException(400, "File phải lưu dạng UTF-8")
-    return _project_preview(text, file.filename, ws=auth.current_ws(request))
+    out = _project_preview(text, file.filename, ws=auth.current_ws(request))
+    spec = workflow.parse_spec_from_markdown(text)
+    out["spec"] = spec
+    out["missing_fields"] = workflow.missing_spec_fields(spec, {c["platform"]: c for c in (out.get("channels") or [])})
+    return out
 
 
 def _existing_brief(name, ws):
@@ -1344,6 +1353,10 @@ def import_project(request: Request, body: ImportConfirmIn):
         raise HTTPException(400, "Nội dung quá dài")
     text = body.knowledge.replace("\r\n", "\n")
     chans = _clean_channels(body.channels)
+    if body.spec is not None:
+        miss = workflow.missing_spec_fields(body.spec, chans)
+        if miss:
+            raise HTTPException(400, "Còn thiếu thông tin bắt buộc (B1): " + ", ".join(m["label"] for m in miss))
     who = actor(request)
     with _proj_lock:
         data = read_accounts_raw()
@@ -1352,6 +1365,8 @@ def import_project(request: Request, body: ImportConfirmIn):
         if not b:
             require_manager(request)
             bid = _new_brand(name, chans, text or None, ws=ws)
+            if body.spec is not None:
+                workflow.save_spec(bid, body.spec, who)
             log("INFO", f"{who} thêm dự án {name} (import file)")
             return {"id": bid, "name": name, "created": True, "files": _install_files(body.upload_id, bid, who)}
         bid = b["id"]
@@ -1377,6 +1392,8 @@ def import_project(request: Request, body: ImportConfirmIn):
                     (bid, brand["knowledge"], who, now_iso()))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+    if body.spec is not None:
+        workflow.save_spec(bid, body.spec, who)
     log("INFO", f"{who} cập nhật dự án {name} (import file)")
     return {"id": bid, "name": name, "created": False, "files": _install_files(body.upload_id, bid, who)}
 
@@ -1770,6 +1787,7 @@ class TaskIn(BaseModel):
     content_id: Optional[int] = None
     result: Optional[str] = None
     link: Optional[str] = None
+    executor: Optional[str] = None       # ai | human (B5-B6)
 
 
 TASK_SELECT = (f"SELECT t.*, c.name campaign_name, x.title content_title, "
@@ -1815,17 +1833,30 @@ def create_task(request: Request, body: TaskIn):
     bid = body.brand_id or _brand_of(body.account_key)
     check_brand(request, bid)
     who = actor(request)
+    ex = body.executor if body.executor in ("ai", "human") else "human"
     tid = execute(
         "INSERT INTO tasks(title, description, campaign_id, brand_id, account_key, assignee, due_date, priority, "
-        "status, created_by, request_id, content_id, result, link, created_at, updated_at) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "status, created_by, request_id, content_id, result, link, executor, created_at, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (body.title.strip(), body.description, body.campaign_id, bid, body.account_key, body.assignee,
          _check_date(body.due_date, "due_date"), _check_enum(body.priority, PRIORITY, "priority") or "normal",
          _check_enum(body.status, TASK_STATUS, "status") or "todo",
          "claude" if is_claude(request) else (body.created_by or who),
-         _claude_request_id(request, body.request_id), body.content_id, body.result, body.link, now_iso(), now_iso()))
+         _claude_request_id(request, body.request_id), body.content_id, body.result, body.link, ex, now_iso(), now_iso()))
     record("task", tid, bid, who, "create", body.title.strip())
     return one("SELECT * FROM tasks WHERE id=?", (tid,))
+
+
+@app.post("/api/tasks/{tid}/run-ai")
+def run_ai_task(request: Request, tid: int):
+    """B6: Kích hoạt Claude Core tự xử lý task được phân loại executor='ai'."""
+    require_manager(request)
+    t = _get("tasks", tid, request)
+    rid = new_request(t["brand_id"], f"Tự động xử lý công việc AI #{tid}: {t['title']}. {t.get('description') or ''}",
+                      "item", actor(request), target_type="task", target_id=tid)
+    execute("UPDATE tasks SET status=CASE WHEN status='todo' THEN 'doing' ELSE status END, executor='ai', updated_at=? WHERE id=?",
+            (now_iso(), tid))
+    return {"ok": True, "request_id": rid}
 
 
 @app.patch("/api/tasks/{tid}")
@@ -5304,6 +5335,248 @@ def brand_gdrive_disconnect(request: Request, bid: str):
     check_brand(request, bid)
     gdrive.disconnect(bid)
     record("brand", 0, bid, actor(request), "comment", "Ngắt kết nối Google Drive")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Quy trình B1, B3, B13-B14
+
+class SpecIn(BaseModel):
+    industry: Optional[str] = None
+    target_customers: Optional[str] = None
+    products: Optional[str] = None
+    usp: Optional[str] = None
+    brand_voice: Optional[str] = None
+    extra_notes: Optional[str] = None
+
+
+class SpecFillIn(BaseModel):
+    brand_id: Optional[str] = None
+    brand_name: str = ""
+    current_spec: dict = {}
+    fields: Optional[list[str]] = None
+
+
+@app.get("/api/brands/{bid}/spec")
+def get_brand_spec(request: Request, bid: str):
+    check_brand(request, bid)
+    b = get_brand(bid) or {"accounts": {}}
+    sp = workflow.get_spec(bid)
+    return {
+        "spec": sp,
+        "missing_fields": workflow.missing_spec_fields(sp, b.get("accounts") or {}),
+        "fields_meta": [{"field": k, "label": lbl, "required": req} for k, lbl, req in workflow.SPEC_FIELDS],
+    }
+
+
+@app.put("/api/brands/{bid}/spec")
+def put_brand_spec(request: Request, bid: str, body: SpecIn):
+    require_manager(request)
+    check_brand(request, bid)
+    sp = workflow.save_spec(bid, body.model_dump(exclude_unset=True), who=actor(request))
+    b = get_brand(bid) or {"accounts": {}}
+    record("brand", 0, bid, actor(request), "change", "Cập nhật đặc tả dự án (B1) & nạp context (B2)")
+    return {"spec": sp, "missing_fields": workflow.missing_spec_fields(sp, b.get("accounts") or {})}
+
+
+@app.post("/api/spec/ai-fill")
+def spec_ai_fill(request: Request, body: SpecFillIn):
+    """B1: AI dựa trên các trường đã nhập để tự điền 1 hoặc tất cả các ô còn trống."""
+    require_manager(request)
+    if not ai.enabled():
+        raise HTTPException(400, "Máy chủ chưa bật Claude AI.")
+    ws = auth.current_ws(request) or 1
+    bname = body.brand_name
+    if body.brand_id:
+        check_brand(request, body.brand_id)
+        b = get_brand(body.brand_id)
+        if b:
+            bname = bname or b["name"]
+            ws = accounts.project_workspace(body.brand_id) or ws
+    try:
+        filled = workflow.ai_fill_spec_fields(ws, user(request).get("id"), bname, body.current_spec or {}, body.fields)
+    except ai.AIError as e:
+        _ai_err(e)
+    return {"filled": filled}
+
+
+@app.get("/api/brands/{bid}/channels/{account_key:path}/profile")
+def get_channel_profile_api(request: Request, bid: str, account_key: str):
+    check_brand(request, bid)
+    return workflow.get_channel_profile(bid, account_key)
+
+
+class ChannelTrendsIn(BaseModel):
+    trend_links: list = []
+    trend_keywords: Optional[list[str]] = None
+
+
+@app.put("/api/brands/{bid}/channels/{account_key:path}/trends")
+def put_channel_trends(request: Request, bid: str, account_key: str, body: ChannelTrendsIn):
+    require_manager(request)
+    check_brand(request, bid)
+    res = workflow.save_channel_trends(bid, account_key, body.trend_links, body.trend_keywords)
+    record("brand", 0, bid, actor(request), "change", f"Cập nhật link trend & từ khóa cho kênh {account_key} (B3.1)")
+    return res
+
+
+@app.post("/api/brands/{bid}/channels/{account_key:path}/trends/suggest")
+def suggest_channel_trends(request: Request, bid: str, account_key: str):
+    require_manager(request)
+    check_brand(request, bid)
+    if not ai.enabled():
+        raise HTTPException(400, "Máy chủ chưa bật Claude AI.")
+    ws = accounts.project_workspace(bid) or auth.current_ws(request) or 1
+    try:
+        return workflow.ai_suggest_channel_trends(ws, user(request).get("id"), bid, account_key)
+    except ai.AIError as e:
+        _ai_err(e)
+
+
+@app.post("/api/brands/{bid}/channels/{account_key:path}/audience/analyze")
+def analyze_channel_audience(request: Request, bid: str, account_key: str):
+    require_manager(request)
+    check_brand(request, bid)
+    if not ai.enabled():
+        raise HTTPException(400, "Máy chủ chưa bật Claude AI.")
+    ws = accounts.project_workspace(bid) or auth.current_ws(request) or 1
+    try:
+        return workflow.ai_analyze_channel_audience(ws, user(request).get("id"), bid, account_key)
+    except ai.AIError as e:
+        _ai_err(e)
+
+
+class AudienceConfirmIn(BaseModel):
+    audience: dict
+
+
+@app.post("/api/brands/{bid}/channels/{account_key:path}/audience/confirm")
+def confirm_channel_audience_api(request: Request, bid: str, account_key: str, body: AudienceConfirmIn):
+    require_manager(request)
+    check_brand(request, bid)
+    res = workflow.confirm_channel_audience(bid, account_key, body.audience, actor(request))
+    record("brand", 0, bid, actor(request), "change", f"Xác nhận đối tượng thu hút kênh {account_key} (B3.2)")
+    return res
+
+
+@app.post("/api/brands/{bid}/channels/{account_key:path}/avatars")
+async def upload_channel_avatar(request: Request, bid: str, account_key: str,
+                                file: UploadFile = File(...), note: str = Form("")):
+    require_manager(request)
+    check_brand(request, bid)
+    data = await file.read()
+    try:
+        res = workflow.add_channel_avatar(bid, account_key, data, file.filename or "avatar.jpg", note, actor(request))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    record("brand", 0, bid, actor(request), "comment", f"Tải ảnh nhân vật đại diện cho kênh {account_key} (B3.3)")
+    return res
+
+
+@app.delete("/api/brands/{bid}/channels/{account_key:path}/avatars/{aid}")
+def delete_channel_avatar_api(request: Request, bid: str, account_key: str, aid: str):
+    require_manager(request)
+    check_brand(request, bid)
+    return workflow.delete_channel_avatar(bid, account_key, aid)
+
+
+@app.get("/api/channels/avatar/{rel_path:path}")
+def serve_channel_avatar(request: Request, rel_path: str):
+    p = workflow.avatar_path(rel_path)
+    if not p:
+        raise HTTPException(404, "Không tìm thấy ảnh nhân vật")
+    return FileResponse(p)
+
+
+# ---- B13 - B14: Đề xuất cải tiến & Chốt cho tool làm bán tự động ----
+
+class ImprovementIn(BaseModel):
+    title: str
+    detail: str = ""
+    category: str = "channel_optimize"
+    account_key: str = ""
+    daily_limit: int = 3
+
+
+@app.get("/api/brands/{bid}/improvements")
+def get_brand_improvements(request: Request, bid: str):
+    check_brand(request, bid)
+    return {"items": workflow.list_improvements(bid), "categories": workflow.IMP_CATS}
+
+
+@app.post("/api/brands/{bid}/improvements/propose")
+def propose_brand_improvements(request: Request, bid: str):
+    require_manager(request)
+    check_brand(request) if False else check_brand(request, bid)
+    if not ai.enabled():
+        raise HTTPException(400, "Máy chủ chưa bật Claude AI.")
+    ws = accounts.project_workspace(bid) or auth.current_ws(request) or 1
+    try:
+        items = workflow.ai_propose_improvements(ws, user(request).get("id"), bid, who=actor(request))
+    except ai.AIError as e:
+        _ai_err(e)
+    record("brand", 0, bid, actor(request), "comment", f"AI đề xuất {len(items)} cải tiến kênh (B13)")
+    return {"created": items, "items": workflow.list_improvements(bid)}
+
+
+@app.post("/api/brands/{bid}/improvements")
+def add_brand_improvement(request: Request, bid: str, body: ImprovementIn):
+    require_manager(request)
+    check_brand(request, bid)
+    if not (body.title or "").strip():
+        raise HTTPException(400, "Nhập tiêu đề đề xuất cải tiến")
+    it = workflow.create_improvement(bid, body.title, body.detail, body.category, body.account_key, body.daily_limit, actor(request))
+    return it
+
+
+class ImpApproveIn(BaseModel):
+    note: str = ""
+    daily_limit: Optional[int] = None
+
+
+@app.post("/api/brands/{bid}/improvements/{iid}/approve")
+def approve_brand_improvement(request: Request, bid: str, iid: int, body: ImpApproveIn):
+    """B14: Nhân sự chốt đề xuất cải tiến -> đẩy yêu cầu bán tự động cho Claude Core chạy an toàn có giới hạn/ngày."""
+    require_manager(request)
+    check_brand(request, bid)
+    workflow.ensure_schema()
+    it = one("SELECT * FROM improvements WHERE id=? AND brand_id=?", (iid, bid))
+    if not it:
+        raise HTTPException(404, "Không có đề xuất cải tiến này")
+    lim = max(1, min(10, int(body.daily_limit or it["daily_limit"] or 3)))
+    who = actor(request)
+    cat_lbl = workflow.IMP_CATS.get(it["category"], it["category"])
+    req_txt = (
+        f"[B14 — ĐÃ CHỐT CẢI TIẾN BÁN TỰ ĐỘNG] Loại: {cat_lbl}\n"
+        f"Kênh: {it['account_key'] or 'toàn dự án'}\n"
+        f"Tiêu đề: {it['title']}\n"
+        f"Chi tiết kế hoạch:\n{it['detail']}\n"
+        + (f"Ghi chú thêm của {who}: {body.note.strip()}\n" if (body.note or "").strip() else "")
+        + f"\nQUY TẮC AN TOÀN BẮT BUỘC: Thực hiện chậm rãi qua trình duyệt máy chủ, GIỚI HẠN TỐI ĐA {lim} hành động/ngày "
+        "(không spam join/share group hàng loạt để tránh checkpoint/khóa tài khoản). "
+        "Xong thì báo cáo chi tiết kết quả (link group đã tham gia / bài đã share / kịch bản cải tiến đã tạo) qua finish_request."
+    )
+    rid = new_request(bid, req_txt, "free", who)
+    execute(
+        "UPDATE improvements SET status='running', daily_limit=?, request_id=?, approved_by=?, updated_at=? WHERE id=?",
+        (lim, rid, who, now_iso(), iid),
+    )
+    record("brand", 0, bid, who, "change", f"Chốt cải tiến B14 '{it['title']}' -> giao Claude Core chạy (YC #{rid})")
+    return {"ok": True, "request_id": rid, "item": one("SELECT * FROM improvements WHERE id=?", (iid,))}
+
+
+@app.post("/api/brands/{bid}/improvements/{iid}/reject")
+def reject_brand_improvement(request: Request, bid: str, iid: int):
+    require_manager(request)
+    check_brand(request, bid)
+    execute("UPDATE improvements SET status='rejected', updated_at=? WHERE id=? AND brand_id=?", (now_iso(), iid, bid))
+    return {"ok": True}
+
+
+@app.delete("/api/brands/{bid}/improvements/{iid}")
+def delete_brand_improvement(request: Request, bid: str, iid: int):
+    require_manager(request)
+    check_brand(request, bid)
+    execute("DELETE FROM improvements WHERE id=? AND brand_id=?", (iid, bid))
     return {"ok": True}
 
 

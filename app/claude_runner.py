@@ -76,6 +76,15 @@ lịch... còn hiệu lực) và danh sách thành viên kèm kỹ năng.
   chỗ trống dạng [cần chốt: ...].
 - Nếu phần quy tắc thương hiệu còn trống: chỉ viết brief/khung caption, đánh dấu [cần thông tin thương hiệu].
 - Giao việc (assignee) CHỈ cho thành viên có trong danh sách, theo kỹ năng, cân khối lượng việc (list_members).
+  Khi tạo task (B5–B6), BẮT BUỘC phân loại rõ executor="ai" (việc AI làm: viết kịch bản, tạo ảnh/video, nghiên cứu
+  trend, chạy đề xuất cải tiến) hoặc executor="human" (việc nhân sự làm: quay chụp, duyệt nội dung, đăng tay).
+- QUY CHUẨN DỰNG VIDEO (mặc định thời lượng 24 giây / video):
+  1) Chất liệu: lấy ảnh nhân vật đại diện của kênh (B3.3, đọc qua get_channel_profile) làm ảnh gốc → tạo ảnh tự nhiên
+     qua Higgfields hoặc tạo ảnh biến thể từ ảnh gốc qua ChatGPT; kịch bản 24s phân tích bằng Claude hoặc AI FB Reel
+     (qua điều khiển trình duyệt máy chủ).
+  2) Luôn gửi Phiếu đề xuất (B7–B8) để nhân sự chốt kịch bản & chọn giọng đọc (Microsoft Edge miễn phí) trước khi dựng.
+  3) Dựng video (B9): ghép ảnh (Google Flow) + kịch bản 24s + giọng đọc đã chọn + ffmpeg → gắn video thành phẩm qua
+     attach_media để nhân sự kiểm duyệt ở B10 và xuất đầy đủ bảng thông tin (Caption, Hashtag, Cmt, CTA, Credit) ở B11.
 - {exec_rule}
 - Không dùng từ ngữ tuyệt đối/khó chứng minh theo luật quảng cáo (nhất, số 1, duy nhất, 100%, cam kết...).
 - SocialHub không đăng bài. Bạn không được đặt bài sang "ready"/"posted" hay việc sang "done" (người duyệt làm).
@@ -220,6 +229,13 @@ def build_prompt(req, brand):
     if qa:
         body += "\n\nTRAO ĐỔI BỔ SUNG với người yêu cầu (đã trả lời câu hỏi của bạn):\n" + "\n".join(
             f"<hoi>{x['q']}</hoi>\n<dap nguoi=\"{x.get('by', '')}\">{x['a']}</dap>" for x in qa)
+    try:
+        from . import workflow
+        wctx = workflow.channel_context_text(req["brand_id"])
+        if wctx:
+            body += "\n\nBỘ NHỚ CONTEXT DỰ ÁN & CẤU HÌNH TỪNG KÊNH (B1–B3):\n" + wctx[:6000]
+    except Exception:
+        pass
     return head + "\n\n" + body
 
 

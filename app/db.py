@@ -198,7 +198,7 @@ NEW_COLUMNS = {
                  "views REAL", "reach REAL", "likes REAL", "comments REAL", "shares REAL", "saves REAL",
                  "stats_at TEXT", "stats_source TEXT", "format TEXT"],
     "tasks": ["request_id INTEGER", "content_id INTEGER", "result TEXT", "link TEXT",
-              "deleted_at TEXT", "deleted_by TEXT"],
+              "deleted_at TEXT", "deleted_by TEXT", "executor TEXT DEFAULT 'human'"],
     "campaigns": ["request_id INTEGER", "kpis TEXT", "deleted_at TEXT", "deleted_by TEXT"],
     "requests": ["qa TEXT DEFAULT '[]'", "kind TEXT DEFAULT 'plan'", "target_type TEXT", "target_id INTEGER", "parent_id INTEGER",
                  "requested_by TEXT", "preview INTEGER DEFAULT 0", "schedule_id INTEGER",
