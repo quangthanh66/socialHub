@@ -979,12 +979,14 @@ let rqTimer = null, TPLS = [], KEEP = {};
 async function loadRequests(){
   const q = bq(); if ($('#rqFilter').value) q.set('kind', $('#rqFilter').value);
   const [d, tpl, sch] = await Promise.all([api('/api/requests?' + q), api('/api/templates?' + bq()), api('/api/schedules?' + bq())]);
-  TPLS = tpl;
-  $('#tplList').innerHTML = '<span class="mute auto">Mẫu:</span>' + tpl.map(t => `<span class="tpl auto"><button class="b sm" onclick="useTpl(${t.id})">${esc(t.title)}</button>${t.brand_id?`<button class="b sm danger" title="Xóa mẫu" onclick="delTpl(${t.id})">×</button>`:''}</span>`).join('');
+  TPLS = tpl.filter(t => !['plan', 'item'].includes(t.kind));
+  $('#tplList').innerHTML = TPLS.length ? '<span class="mute auto">Mẫu:</span>' + TPLS.map(t => `<span class="tpl auto"><button class="b sm" onclick="useTpl(${t.id})">${esc(t.title)}</button>${t.brand_id?`<button class="b sm danger" title="Xóa mẫu" onclick="delTpl(${t.id})">×</button>`:''}</span>`).join('') : '';
   const lim = d.limit_today;
   $('#rqHint').textContent = (d.claude_ready ? 'Claude Code sẵn sàng.' : 'Chưa thấy Claude Code: yêu cầu sẽ chờ.') + (lim.limit ? ` Hôm nay: ${lim.used}/${lim.limit} lượt.` : '');
   document.querySelectorAll('#rqList input, #rqList textarea').forEach(el => { if (el.id) KEEP[el.id] = el.value; });
-  $('#rqList').innerHTML = d.requests.length ? d.requests.map(reqCard).join('') : '<div class="card mute">Chưa có yêu cầu nào.</div>';
+  // Tab Yêu cầu chỉ hiển thị các yêu cầu phát sinh ngoài lịch biểu (không hiện task/lập lịch — những mục đó nằm ở tab 2. Phân tích & Lịch)
+  const adhocReqs = (d.requests || []).filter(r => !['plan', 'item'].includes(r.kind));
+  $('#rqList').innerHTML = adhocReqs.length ? adhocReqs.map(reqCard).join('') : '<div class="card mute">Chưa có yêu cầu phát sinh nào.</div>';
   Object.entries(KEEP).forEach(([id, v]) => { const el = document.getElementById(id); if (el && v) el.value = v; });
   $('#schList').innerHTML = sch.length ? '<table>' + sch.map(s => `<tr><td><b>${esc(s.title)}</b> ${chip(s.kind, RQK)}<br><span class="small mute">${schLabel(s)} · lần chạy gần nhất: ${s.last_run ? fmtDay(s.last_run) : 'chưa'}</span><div class="small">${esc(s.text)}</div></td>
       <td class="auto"><label class="small" style="margin:0;display:flex;gap:4px;align-items:center"><input type="checkbox" ${s.enabled?'checked':''} onchange="toggleSch(${s.id}, this.checked)"> Bật</label></td>
