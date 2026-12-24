@@ -389,25 +389,24 @@
         <h3 style="margin:0">💬 Chat & Yêu cầu với Claude Core</h3>
         <span class="small mute" id="rqHint"></span>
       </div>
-      <div class="small mute" style="margin-bottom:8px">Nhập yêu cầu để hỏi đáp, thêm/sửa task, lên lịch hoặc viết kịch bản — Claude xử lý trên máy chủ và trả kết quả (văn bản hoặc video đã tạo xong) ngay tại đây.</div>
+      <div class="small mute" style="margin-bottom:8px">Dùng để gửi các yêu cầu phát sinh ngoài lịch biểu (hỏi đáp, viết nhanh, tạo/edit video lẻ, báo cáo…) — Claude xử lý trên máy chủ và trả kết quả trực tiếp tại đây.</div>
       <div class="row small" id="tplList" style="margin-bottom:8px"></div>
-      <textarea id="rqText" style="min-height:96px" placeholder="Nhập yêu cầu cho Claude (Ctrl+Enter để gửi)… Ví dụ: Tạo video TikTok 30s giới thiệu sản phẩm mới (Claude sẽ đề xuất kịch bản, voice, đồ họa, ước tính credit để bạn xác nhận trước khi chạy)."></textarea>
+      <textarea id="rqText" style="min-height:96px" placeholder="Nhập yêu cầu ngoài lịch biểu cho Claude (Ctrl+Enter để gửi)… Ví dụ: Viết giúp 3 câu hook mở đầu, tạo nhanh video 24s giải thích chủ đề X, hoặc tổng hợp báo cáo tuần."></textarea>
       <div id="rqSrcBox" class="hidden" style="margin-top:8px"></div>
       <div class="row" style="margin-top:10px">
         <select id="rqKind" class="auto">
-          <option value="free">💬 Chat / Xử lý & thêm task nhanh</option>
-          <option value="video">🎬 Tạo / Edit video (Đề xuất → Xác nhận → Sản xuất)</option>
-          <option value="plan">📅 Lập kế hoạch / tạo lịch nhiều bài</option>
+          <option value="free">💬 Chat / Yêu cầu phát sinh</option>
+          <option value="video">🎬 Tạo / Edit video ngoài lịch (Đề xuất → Xác nhận → Sản xuất)</option>
           <option value="report">📊 Báo cáo & phân tích</option>
         </select>
         <button type="button" class="b sm auto" id="rqAttachSrc" title="Đính kèm video có sẵn để Claude soi chuẩn kỹ thuật & đề xuất edit">📎 Đính kèm video nguồn</button>
-        <label class="auto small" style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="rqPreview"> Xem trước kế hoạch, chưa tạo</label>
+        <input type="checkbox" id="rqPreview" class="hidden">
         <button class="b p auto" id="rqSend">Gửi Claude ↵</button>
         <button class="b auto" id="rqSaveTpl">Lưu mẫu</button>
       </div>
     </div>
     <div class="row" style="margin:14px 0 8px">
-      <select id="rqFilter" class="auto"><option value="">Tất cả hội thoại & yêu cầu</option><option value="video">Tạo / Edit video</option><option value="free">Chat / Việc lẻ</option><option value="plan">Kế hoạch</option><option value="item">Nhờ làm việc/bài</option><option value="report">Báo cáo</option></select>
+      <select id="rqFilter" class="auto"><option value="">Tất cả yêu cầu</option><option value="free">Chat / Yêu cầu phát sinh</option><option value="video">Tạo / Edit video</option><option value="report">Báo cáo</option></select>
       <span></span>
     </div>
     <div id="rqList"></div>
@@ -1080,48 +1079,30 @@ function qaHtml(r){ return JSON.parse(r.qa || '[]').map(x => `<div class="qa"><d
 function flowSteps(r, busy){
   const need = r.status==='need_info' || r.followups.some(f => f.status==='need_info');
   const waitC = r.status==='awaiting_confirm' || r.followups.some(f => f.status==='awaiting_confirm');
-  const total = r.tasks_count + r.contents_count, allDone = total && r.progress >= 1;
-  const steps = [['Đã gửi', 'ok'], [waitC ? 'Chờ xác nhận phương án' : need ? 'Claude cần bổ sung' : (busy ? 'Claude đang xử lý' : 'Claude đã xử lý'), waitC ? 'need' : need ? 'need' : busy ? 'on' : (r.status==='error' ? '' : 'ok')]];
-  if (r.kind==='plan' || total) steps.push([total ? `Đã phân bổ ${total} mục` : 'Phân bổ việc', total ? 'ok' : ''], [allDone ? 'Hoàn thành' : 'Đang thực hiện', allDone ? 'ok' : (total && !busy ? 'on' : '')]);
+  const steps = [['Đã gửi', 'ok'], [waitC ? 'Chờ xác nhận phương án' : need ? 'Claude cần bổ sung' : (busy ? 'Claude đang xử lý' : 'Đã trả kết quả'), waitC ? 'need' : need ? 'need' : busy ? 'on' : (r.status==='error' ? '' : 'ok')]];
   return '<div class="flow">' + steps.map(([l, c]) => `<span class="stp ${c}">${l}</span>`).join('<i>›</i>') + '</div>'; }
 function reqCard(r){
   const busy = BUSY.includes(r.status) || r.followups.some(f => BUSY.includes(f.status));
   const waitConfirm = r.status==='awaiting_confirm' || r.followups.some(f => f.status==='awaiting_confirm');
   const needOpen = waitConfirm || r.status==='need_info' || r.followups.some(f => f.status==='need_info');
-  const made = [r.campaigns_count && `${r.campaigns_count} chiến dịch`, r.tasks_count && `${r.tasks_count} việc`, r.contents_count && `${r.contents_count} bài`].filter(Boolean).join(' · ');
-  const target = r.kind==='item' ? `<span class="chip">${r.target_type==='task'?'Việc':'Bài'}: ${esc(r.target_title||('#'+r.target_id))}</span>` : '';
-  const total = r.tasks_count + r.contents_count;
   const mediaHtml = (r.media && r.media.length) ? `<div class="chat-media">${r.media.map(m => `<div class="chat-mcard">
       <div class="row" style="margin-bottom:6px;align-items:center"><b class="small">${m.kind==='video'?'🎬':'🎙️'} ${esc(m.title || m.filename)}</b><span></span><a class="b sm auto" href="${esc(m.download_url)}" download>⬇ Tải</a></div>
       ${m.kind==='video' ? `<video controls preload="metadata" src="${esc(m.url)}"></video>` : `<audio controls src="${esc(m.url)}" style="width:100%"></audio>`}
-      ${(m.content_id || m.task_id) ? `<div class="row" style="margin-top:6px;gap:6px"><button type="button" class="b sm auto" onclick="openFlowPopup('${m.content_id?'content':'task'}',${m.content_id||m.task_id},'content')">📝 Nội dung</button><button type="button" class="b sm auto" onclick="openFlowPopup('${m.content_id?'content':'task'}',${m.content_id||m.task_id},'publish')">🚀 Đăng</button><span></span></div>` : ''}
     </div>`).join('')}</div>` : '';
-  const itemsHtml = (r.created_items && r.created_items.length) ? `<div class="chat-pills">${r.created_items.map(it => `<span class="chat-pill">
-      <span>${it.type==='content'?'📄':'✅'} <b>${esc(it.title)}</b></span>
-      <button type="button" class="b sm auto" onclick="openFlowPopup('${it.type}',${it.id},'content')">Nội dung</button>
-      <button type="button" class="b sm auto" onclick="openFlowPopup('${it.type}',${it.id},'publish')">Đăng</button>
-    </span>`).join('')}</div>` : '';
   return `<div class="card rq st-${waitConfirm?'awaiting_confirm':needOpen?'need_info':busy?'processing':r.status}" id="rq${r.id}"><div class="row" style="flex-wrap:nowrap;align-items:flex-start">
       <div><span class="small mute">#${r.id} · ${fmtTs(r.created_at)} · <b>${esc(r.requested_by||'')}</b>${r.cost_usd?` · ~$${r.cost_usd.toFixed(3)}`:''}</span>
-        <div>${chip(r.kind, RQK, 'claude')}${r.preview?chip('p',{p:r.preview==2?'Đã áp dụng':'Xem trước'},'warn'):''}${target}</div></div>
+        <div>${chip(r.kind, RQK, 'claude')}</div></div>
       <div class="auto">${statusChip(r)}</div></div>
     <div class="chat-u"><div class="txt" style="margin-top:0">${esc(r.text)}</div></div>
     ${flowSteps(r, busy)}
     ${qaHtml(r)}
-    ${r.status==='awaiting_confirm' ? confirmBox(r, esc(r.requested_by||'bạn')) : r.status==='need_info' ? askBox(r, esc(r.requested_by||'bạn')) : r.result ? `<div class="chat-ai"><div class="small mute" style="margin-bottom:4px">✦ <b>Claude Core</b></div><div class="md">${md(r.result)}</div>${mediaHtml}${itemsHtml}</div>` : (r.status==='processing' ? '<div class="res mute"><span class="spin"></span>Claude đang đọc thông tin dự án và xử lý yêu cầu… thường mất 15 giây – 3 phút. Nếu cần xác nhận phương án hoặc bổ sung thông tin, Claude sẽ báo ngay ở đây.</div>' : (mediaHtml || itemsHtml ? `<div class="chat-ai">${mediaHtml}${itemsHtml}</div>` : ''))}
+    ${r.status==='awaiting_confirm' ? confirmBox(r, esc(r.requested_by||'bạn')) : r.status==='need_info' ? askBox(r, esc(r.requested_by||'bạn')) : r.result ? `<div class="chat-ai"><div class="small mute" style="margin-bottom:4px">✦ <b>Claude Core</b></div><div class="md">${md(r.result)}</div>${mediaHtml}</div>` : (r.status==='processing' ? '<div class="res mute"><span class="spin"></span>Claude đang đọc thông tin dự án và xử lý yêu cầu… thường mất 15 giây – 3 phút. Nếu cần xác nhận phương án hoặc bổ sung thông tin, Claude sẽ báo ngay ở đây.</div>' : (mediaHtml ? `<div class="chat-ai">${mediaHtml}</div>` : ''))}
     ${r.followups.map(f => `<div class="fu"><span class="small mute">Tiếp nối #${f.id} · <b>${esc(f.requested_by||'')}</b> · ${fmtTs(f.created_at)}</span> ${statusChip(f)}<div class="chat-u"><div class="pre">${esc(f.text)}</div></div>${qaHtml(f)}
       ${f.status==='awaiting_confirm' ? confirmBox(f, esc(f.requested_by||'bạn')) : f.status==='need_info' ? askBox(f, esc(f.requested_by||'bạn')) : f.result ? `<div class="chat-ai"><div class="small mute" style="margin-bottom:4px">✦ <b>Claude Core</b></div><div class="md">${md(f.result)}</div></div>` : ''}</div>`).join('')}
-    ${total ? `<div class="prog small"><b>Tiến độ:</b> việc xong ${r.tasks_done}/${r.tasks_count} · bài đã duyệt ${r.contents_ready}/${r.contents_count} · đã đăng ${r.contents_done}/${r.contents_count}
-      <div class="bar"><i style="width:${Math.round((r.progress||0)*100)}%"></i></div></div>` : ''}
-    <div class="row" style="margin-top:10px">${made ? `<span class="small auto"><b>Đã tạo:</b> ${made}</span>` : ''}
-      ${r.first_planned ? `<button class="b sm auto" onclick="gotoWeek('${r.first_planned.slice(0,10)}')">Xem trên lịch</button>` : ''}
-      ${r.tasks_count ? `<button class="b sm auto" onclick="gotoTasks(${r.id})">Xem công việc</button>` : ''}
-      ${r.kind==='item' && r.target_id ? `<button class="b sm auto" onclick="openFlowPopup('${r.target_type}',${r.target_id},'content')">📝 Nội dung</button><button class="b sm auto" onclick="openFlowPopup('${r.target_type}',${r.target_id},'publish')">🚀 Đăng</button>` : ''}
-      ${r.preview==1 && r.status==='done' && !busy && !needOpen ? `<button class="b sm ok auto" onclick="applyReq(${r.id})">Áp dụng kế hoạch này</button>` : ''}
+    <div class="row" style="margin-top:10px">
       ${['error','pending'].includes(r.status) && !busy ? `<button class="b sm auto" onclick="retryReq(${r.id})">Thử lại</button>` : ''}
-      ${made && !busy ? `<button class="b sm auto" onclick="undoReq(${r.id})">Hoàn tác</button>` : ''}
       ${!busy ? `<button class="b sm auto danger" onclick="delReq(${r.id})">Xóa</button>` : ''}<span></span></div>
-    ${r.status==='done' && !busy && !needOpen && r.kind!=='report' ? `<div class="row" style="margin-top:8px"><input id="fb${r.id}" placeholder="Nhắn tiếp trong luồng này (vd: sửa lại hook, đổi giờ đăng, tạo thêm task…)"><button class="b sm p auto" onclick="sendFeedback(${r.id})">Gửi tiếp</button></div>` : ''}
+    ${r.status==='done' && !busy && !needOpen && r.kind!=='report' ? `<div class="row" style="margin-top:8px"><input id="fb${r.id}" placeholder="Nhắn tiếp trong luồng này…"><button class="b sm p auto" onclick="sendFeedback(${r.id})">Gửi tiếp</button></div>` : ''}
     ${r.kind==='report' && r.result ? `<div class="row" style="margin-top:8px"><button class="b sm auto" onclick="copyText(${r.id})">Sao chép báo cáo</button><button class="b sm auto" onclick="printReport(${r.id})">In / lưu PDF</button><span></span></div>` : ''}
   </div>`;
 }
