@@ -402,27 +402,18 @@
         <button class="b p auto" id="rqSend">Gửi Claude ↵</button>
         <button class="b auto" id="rqSaveTpl">Lưu mẫu</button>
       </div>
+      <div id="rqSentMsg" class="hidden alert info" style="margin:10px 0 0"></div>
     </div>
-    <div class="row" style="margin:14px 0 8px">
-      <select id="rqFilter" class="auto"><option value="">Tất cả yêu cầu phát sinh</option><option value="free">Chat / Hỏi đáp</option><option value="report">Báo cáo & phân tích</option></select>
-      <span></span>
-    </div>
-    <div id="rqList"></div>
-    <details class="card" style="margin-top:16px">
-      <summary style="cursor:pointer;font-weight:600">⏰ Yêu cầu định kỳ tự động (tùy chọn)</summary>
-      <p class="small mute" style="margin-top:8px">Claude tự chạy theo lịch, ví dụ 8:00 thứ Hai "Lên kế hoạch tuần", ngày 1 hằng tháng "Báo cáo tháng".</p>
+    <div class="hidden">
+      <select id="rqFilter" class="auto"><option value="">Tất cả</option></select>
+      <div id="rqList"></div>
       <div id="schList"></div>
-      <div class="row" style="margin-top:10px">
-        <input id="schTitle" placeholder="Tên (vd Báo cáo tuần)">
-        <select id="schKind" class="auto"><option value="plan">Kế hoạch</option><option value="report">Báo cáo</option><option value="free">Việc lẻ</option></select>
-        <select id="schFreq" class="auto"><option value="weekly">Hằng tuần</option><option value="daily">Hằng ngày</option><option value="monthly">Hằng tháng</option></select>
-        <select id="schWeekday" class="auto"><option value="0">Thứ Hai</option><option value="1">Thứ Ba</option><option value="2">Thứ Tư</option><option value="3">Thứ Năm</option><option value="4">Thứ Sáu</option><option value="5">Thứ Bảy</option><option value="6">Chủ Nhật</option></select>
-        <input id="schMonthday" type="number" min="1" max="28" value="1" class="auto hidden" style="width:80px" title="Ngày trong tháng">
-        <input id="schTime" type="time" value="08:00" class="auto" style="width:110px">
-      </div>
-      <textarea id="schText" style="margin-top:8px;min-height:60px" placeholder="Nội dung yêu cầu Claude chạy định kỳ"></textarea>
-      <button class="b" id="schAdd" style="margin-top:8px">Thêm lịch</button>
-    </details>
+      <input id="schTitle"><select id="schKind"><option value="free">Việc lẻ</option></select>
+      <select id="schFreq"><option value="weekly">Hằng tuần</option></select>
+      <select id="schWeekday"><option value="0">Thứ Hai</option></select>
+      <input id="schMonthday" type="number" value="1"><input id="schTime" type="time" value="08:00">
+      <textarea id="schText"></textarea><button id="schAdd"></button>
+    </div>
   </section>
 
   <!-- CÔNG VIỆC -->
@@ -1144,8 +1135,10 @@ $('#rqSend').onclick = async () => {
     text += `\n\n[Video nguồn đính kèm trên máy chủ: ${RQ_SRC.path} | ${RQ_SRC.filename} (${RQ_SRC.size_mb} MB, ${(RQ_SRC.standards||{}).summary||''})]`;
   }
   $('#rqSend').disabled = true;
-  try { await sendRequest({brand_id: BRAND, text, kind: $('#rqKind').value, preview: $('#rqPreview').checked && $('#rqKind').value==='plan'});
-    $('#rqText').value = ''; $('#rqPreview').checked = false; RQ_SRC = null; renderRqSrc(); loadRequests(); syncNow(); } catch(e){ toast(e.message); } finally { $('#rqSend').disabled = false; } };
+  try { const sent = await sendRequest({brand_id: BRAND, text, kind: $('#rqKind').value, preview: $('#rqPreview').checked && $('#rqKind').value==='plan'});
+    $('#rqText').value = ''; $('#rqPreview').checked = false; RQ_SRC = null; renderRqSrc();
+    const sm = $('#rqSentMsg'); if (sm) { sm.textContent = `✓ Đã gửi yêu cầu #${sent.id} cho Claude Core xử lý!`; sm.classList.remove('hidden'); }
+    loadRequests(); syncNow(); } catch(e){ toast(e.message); } finally { $('#rqSend').disabled = false; } };
 $('#rqText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#rqSend').click(); } });
 $('#rqFilter').onchange = loadRequests;
 function useTpl(id){ const t = TPLS.find(x => x.id===id); if (!t) return; $('#rqText').value = t.text; $('#rqKind').value = t.kind==='item'?'free':t.kind; $('#rqText').focus(); toast('Sửa các chỗ [ ] rồi gửi'); }
