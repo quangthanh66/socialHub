@@ -470,29 +470,40 @@
     </div>
   </section>
 
-  <!-- SỐ LIỆU -->
+  <!-- SẢN XUẤT AI -->
   <section id="tab-works" class="hidden">
-    <div class="card mgr">
-      <h3>✨ Giao việc cho AI</h3>
-      <p class="small mute" style="margin-top:0">AI viết theo hồ sơ thương hiệu + thông tin đã chốt của dự án. Bạn xem, góp ý để AI làm lại, hoặc <b>Chốt</b>. Bản đã chốt copy/tải về được; nếu gắn với bài trong Lịch thì caption tự điền vào bài.</p>
-      <div class="row" style="flex-wrap:wrap;gap:8px">
-        <div style="min-width:200px"><label>Cần làm gì</label><select id="wkKind"><option value="video">🎬 Kịch bản video ngắn + caption</option><option value="carousel">🖼️ Carousel / ảnh + caption</option><option value="caption">✍️ Chỉ caption + bình luận</option></select></div>
-        <div style="min-width:120px"><label>Độ dài</label><select id="wkLen"><option value="short">Ngắn</option><option value="medium" selected>Vừa</option><option value="long">Dài</option></select></div>
-        <div style="flex:1;min-width:220px"><label>Gắn với bài trong Lịch (không bắt buộc)</label><select id="wkContent"><option value="">— không gắn —</option></select></div>
+    <div class="subtabs" data-group="works">
+      <button type="button" class="on" data-pane="list" onclick="switchSubTab('works','list')">📋 Danh sách việc</button>
+      <button type="button" data-pane="media" onclick="switchSubTab('works','media')">🎬 Giọng đọc & Video</button>
+      <button type="button" data-pane="create" onclick="switchSubTab('works','create')">✨ Giao việc cho AI</button>
+    </div>
+    <div class="subpane hidden" data-group="works" data-pane="create">
+      <div class="card mgr">
+        <h3>✨ Giao việc cho AI</h3>
+        <p class="small mute" style="margin-top:0">AI viết theo hồ sơ thương hiệu + thông tin đã chốt của dự án. Bạn xem, góp ý để AI làm lại, hoặc <b>Chốt</b>. Bản đã chốt copy/tải về được; nếu gắn với bài trong Lịch thì caption tự điền vào bài.</p>
+        <div class="row" style="flex-wrap:wrap;gap:8px">
+          <div style="min-width:200px"><label>Cần làm gì</label><select id="wkKind"><option value="video">🎬 Kịch bản video ngắn + caption</option><option value="carousel">🖼️ Carousel / ảnh + caption</option><option value="caption">✍️ Chỉ caption + bình luận</option></select></div>
+          <div style="min-width:120px"><label>Độ dài</label><select id="wkLen"><option value="short">Ngắn</option><option value="medium" selected>Vừa</option><option value="long">Dài</option></select></div>
+          <div style="flex:1;min-width:220px"><label>Gắn với bài trong Lịch (không bắt buộc)</label><select id="wkContent"><option value="">— không gắn —</option></select></div>
+        </div>
+        <label>Yêu cầu</label><textarea id="wkReq" style="min-height:80px" placeholder="Ví dụ: Video giới thiệu món trà đào mới, vui nhộn, nhắm sinh viên. Có cảnh pha chế cận cảnh."></textarea>
+        <div class="row" style="margin-top:10px"><button class="b p auto" id="wkGo" onclick="createWork()">Giao cho AI</button><span class="small mute" id="wkQuota"></span></div>
       </div>
-      <label>Yêu cầu</label><textarea id="wkReq" style="min-height:80px" placeholder="Ví dụ: Video giới thiệu món trà đào mới, vui nhộn, nhắm sinh viên. Có cảnh pha chế cận cảnh."></textarea>
-      <div class="row" style="margin-top:10px"><button class="b p auto" id="wkGo" onclick="createWork()">Giao cho AI</button><span class="small mute" id="wkQuota"></span></div>
     </div>
-    <div class="card" style="margin-top:16px">
-      <div class="row" style="align-items:center"><h3 class="auto" style="margin:0">Danh sách việc</h3><span></span>
-        <select id="wkFilter" class="auto" style="width:auto" onchange="loadWorks()"><option value="">Tất cả</option><option value="review">Chờ duyệt</option><option value="running">AI đang viết</option><option value="approved">Đã chốt</option><option value="error">Lỗi</option></select></div>
-      <div class="tw" id="wkList" style="margin-top:10px"></div>
+    <div class="subpane" data-group="works" data-pane="list">
+      <div class="card">
+        <div class="row" style="align-items:center"><h3 class="auto" style="margin:0">Danh sách việc</h3><span></span>
+          <select id="wkFilter" class="auto" style="width:auto" onchange="loadWorks()"><option value="">Tất cả</option><option value="review">Chờ duyệt</option><option value="running">AI đang viết</option><option value="approved">Đã chốt</option><option value="error">Lỗi</option></select></div>
+        <div class="tw" id="wkList" style="margin-top:10px"></div>
+      </div>
     </div>
-    <div class="card" style="margin-top:16px">
-      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap"><h3 class="auto" style="margin:0">🎬 Giọng đọc & Video</h3><span class="small mute" id="mdCaps"></span><span></span>
-        <button class="b sm auto mgr" onclick="openMediaComposer({kind:'voice'})">🎙️ Tạo giọng đọc</button>
-        <button class="b p sm auto mgr" onclick="openMediaComposer({kind:'video'})">🎬 Tạo video</button></div>
-      <div class="tw" id="mdList" style="margin-top:10px"></div>
+    <div class="subpane hidden" data-group="works" data-pane="media">
+      <div class="card">
+        <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap"><h3 class="auto" style="margin:0">🎬 Giọng đọc & Video</h3><span class="small mute" id="mdCaps"></span><span></span>
+          <button class="b sm auto mgr" onclick="openMediaComposer({kind:'voice'})">🎙️ Tạo giọng đọc</button>
+          <button class="b p sm auto mgr" onclick="openMediaComposer({kind:'video'})">🎬 Tạo video</button></div>
+        <div class="tw" id="mdList" style="margin-top:10px"></div>
+      </div>
     </div>
   </section>
 
