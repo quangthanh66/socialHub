@@ -1,0 +1,333 @@
+/* =====================================================================
+   ui-antd.css — Basic Material UI / Ant Design Light Theme
+   Clean white surfaces, #f5f7fa neutral canvas, #1677ff primary accent,
+   high-contrast typography, subtle elevation shadows, zero glassmorphism.
+   ===================================================================== */
+
+:root {
+  color-scheme: light !important;
+
+  /* --- Surfaces & Canvas --- */
+  --bg: #f5f7fa !important;
+  --bg-deep: #f0f2f5 !important;
+  --grad: none !important;
+  --card: #ffffff !important;
+  --card-grad: none !important;
+  --glass: #ffffff !important;
+  --glass2: #fafafa !important;
+  --glass3: #f0f2f5 !important;
+  --pop: #ffffff !important;
+  --side: #ffffff !important;
+  --side2: #fafafa !important;
+  --shade: rgba(0, 0, 0, .45) !important;
+  --blur: none !important;
+
+  /* --- Typography --- */
+  --ink: rgba(0, 0, 0, .88) !important;
+  --ink2: rgba(0, 0, 0, .72) !important;
+  --mute: rgba(0, 0, 0, .52) !important;
+  --mute2: rgba(0, 0, 0, .35) !important;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+
+  /* --- Borders & Inputs --- */
+  --line: #e5e7eb !important;
+  --line2: #f0f0f0 !important;
+  --line3: #d9d9d9 !important;
+  --input-bg: #ffffff !important;
+  --input-line: #d9d9d9 !important;
+  --ring: #1677ff !important;
+  --ring-soft: 0 0 0 2px rgba(22, 119, 255, .15) !important;
+  --chip: #f5f5f5 !important;
+
+  /* --- Radius & Material Elevation --- */
+  --r: 8px !important;
+  --r-md: 6px !important;
+  --r-sm: 6px !important;
+  --sh: 0 1px 2px rgba(0, 0, 0, .04), 0 1px 6px -1px rgba(0, 0, 0, .02) !important;
+  --sh2: 0 6px 16px rgba(0, 0, 0, .08), 0 3px 6px -4px rgba(0, 0, 0, .12) !important;
+
+  /* --- Ant Design Primary & Semantic Colors --- */
+  --acc: #1677ff !important;
+  --acc-ink: #ffffff !important;
+  --acc2: #4096ff !important;
+  --acc-soft: #e6f4ff !important;
+
+  --ok: #52c41a !important;    --ok-soft: #f6ffed !important;    --ok-ink: #389e0d !important;    --ok-line: #b7eb8f !important;
+  --warn: #faad14 !important;  --warn-soft: #fffbe6 !important;  --warn-ink: #d48806 !important;  --warn-line: #ffe58f !important;
+  --bad: #ff4d4f !important;   --bad-soft: #fff2f0 !important;   --bad-ink: #cf1322 !important;   --bad-line: #ffccc7 !important;
+  --info: #1677ff !important;  --info-soft: #e6f4ff !important;  --info-ink: #0958d9 !important;  --info-line: #91caff !important;
+  --pink: #eb2f96 !important;  --pink-soft: #fff0f6 !important;  --pink-ink: #c41d7f !important;  --pink-line: #ffadd2 !important;
+  --violet: #722ed1 !important;--violet-soft: #f9f0ff !important;--violet-ink: #531dab !important;--violet-line: #d3adf7 !important;
+  --blue: #1677ff !important;  --blue-soft: #e6f4ff !important;  --blue-ink: #0958d9 !important;  --blue-line: #91caff !important;
+
+  /* --- Overlays --- */
+  --ov-panel: #ffffff !important;
+  --ov-panel-solid: #ffffff !important;
+  --ov-glass: #fafafa !important;
+  --ov-glass-2: #f5f5f5 !important;
+  --ov-line: #e5e7eb !important;
+  --ov-line-2: #d9d9d9 !important;
+  --ov-ink: rgba(0, 0, 0, .88) !important;
+  --ov-mute: rgba(0, 0, 0, .52) !important;
+  --ov-blur: none !important;
+  --ov-scrim: rgba(0, 0, 0, .45) !important;
+}
+
+/* ---------- Page & Shell ---------- */
+html, body {
+  background: #f5f7fa !important;
+  background-image: none !important;
+  color: var(--ink) !important;
+}
+
+header {
+  background: #ffffff !important;
+  border-bottom: 1px solid #e5e7eb !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .04) !important;
+  backdrop-filter: none !important;
+}
+header h1 { color: #141414 !important; }
+header h1 i { background: #1677ff !important; box-shadow: none !important; }
+header h1 small { color: rgba(0, 0, 0, .45) !important; }
+header .icobtn { color: rgba(0, 0, 0, .65) !important; }
+header .icobtn:hover { background: #f5f5f5 !important; color: #1677ff !important; }
+#themeBtn, .theme-fab { display: none !important; }
+
+aside {
+  background: #ffffff !important;
+  border-right: 1px solid #e5e7eb !important;
+  backdrop-filter: none !important;
+}
+aside .lbl { color: rgba(0, 0, 0, .45) !important; font-weight: 600; }
+aside nav button {
+  color: rgba(0, 0, 0, .75) !important;
+  border-radius: 6px !important;
+  font-weight: 500 !important;
+}
+aside nav button:hover {
+  background: #f5f5f5 !important;
+  color: rgba(0, 0, 0, .88) !important;
+}
+aside nav button.on {
+  background: #e6f4ff !important;
+  color: #1677ff !important;
+  font-weight: 600 !important;
+  border-color: transparent !important;
+}
+aside nav button.on svg { stroke: #1677ff !important; }
+aside nav button .n { background: #ff4d4f !important; color: #ffffff !important; }
+
+#projects button {
+  background: #ffffff !important;
+  border: 1px solid #d9d9d9 !important;
+  color: rgba(0, 0, 0, .85) !important;
+  border-radius: 6px !important;
+}
+#projects button:hover { border-color: #1677ff !important; color: #1677ff !important; }
+#projects button.on {
+  background: #e6f4ff !important;
+  border-color: #91caff !important;
+  color: #1677ff !important;
+  font-weight: 600 !important;
+}
+#projects .addp { border-style: dashed !important; color: #1677ff !important; border-color: #91caff !important; }
+
+/* ---------- Cards & Typography ---------- */
+.card {
+  background: #ffffff !important;
+  background-image: none !important;
+  border: 1px solid #e5e7eb !important;
+  border-radius: 8px !important;
+  box-shadow: var(--sh) !important;
+  backdrop-filter: none !important;
+  color: var(--ink) !important;
+}
+.card h3 { color: rgba(0, 0, 0, .88) !important; font-weight: 600 !important; }
+.ptitle h2 { color: rgba(0, 0, 0, .88) !important; font-weight: 600 !important; }
+.ptitle span {
+  background: #ffffff !important;
+  border: 1px solid #e5e7eb !important;
+  color: rgba(0, 0, 0, .55) !important;
+}
+
+/* KPI Stat Cards (Ant Design Statistic + Material Card) */
+.kcard, .kpi {
+  background: #ffffff !important;
+  background-image: none !important;
+  border: 1px solid #e5e7eb !important;
+  border-radius: 8px !important;
+  box-shadow: var(--sh) !important;
+  color: rgba(0, 0, 0, .88) !important;
+}
+.kcard .v, .kpi .v { color: rgba(0, 0, 0, .88) !important; font-weight: 700 !important; }
+.kcard .l, .kpi .l { color: rgba(0, 0, 0, .52) !important; }
+.kcard .ic { background: #f0f5ff !important; color: #1677ff !important; border: 1px solid #d6e4ff !important; }
+
+/* ---------- Buttons (Ant Design) ---------- */
+button.b, a.b {
+  background: #ffffff !important;
+  border: 1px solid #d9d9d9 !important;
+  color: rgba(0, 0, 0, .88) !important;
+  border-radius: 6px !important;
+  font-weight: 500 !important;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, .02) !important;
+  transition: all .15s !important;
+}
+button.b:hover, a.b:hover {
+  border-color: #4096ff !important;
+  color: #1677ff !important;
+  background: #ffffff !important;
+}
+button.b.p, a.b.p {
+  background: #1677ff !important;
+  border-color: #1677ff !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 0 rgba(5, 145, 255, .1) !important;
+}
+button.b.p:hover, a.b.p:hover {
+  background: #4096ff !important;
+  border-color: #4096ff !important;
+  color: #ffffff !important;
+}
+button.b.ok, a.b.ok {
+  background: #52c41a !important;
+  border-color: #52c41a !important;
+  color: #ffffff !important;
+}
+button.b.ok:hover, a.b.ok:hover {
+  background: #73d13d !important;
+  border-color: #73d13d !important;
+  color: #ffffff !important;
+}
+button.b.danger, a.b.danger {
+  background: #ffffff !important;
+  border-color: #ffccc7 !important;
+  color: #ff4d4f !important;
+}
+button.b.danger:hover, a.b.danger:hover {
+  background: #fff2f0 !important;
+  border-color: #ff4d4f !important;
+  color: #cf1322 !important;
+}
+
+/* ---------- Inputs & Forms ---------- */
+input, textarea, select {
+  background: #ffffff !important;
+  border: 1px solid #d9d9d9 !important;
+  color: rgba(0, 0, 0, .88) !important;
+  border-radius: 6px !important;
+}
+input::placeholder, textarea::placeholder { color: rgba(0, 0, 0, .35) !important; }
+input:focus, textarea:focus, select:focus {
+  border-color: #1677ff !important;
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, .15) !important;
+  background: #ffffff !important;
+}
+select option { background: #ffffff !important; color: rgba(0, 0, 0, .88) !important; }
+label { color: rgba(0, 0, 0, .65) !important; }
+
+/* ---------- Sub-tabs (Ant Design Segmented) ---------- */
+.subtabs {
+  background: #edf0f5 !important;
+  border: 1px solid #e5e7eb !important;
+  border-radius: 8px !important;
+  padding: 4px !important;
+}
+.subtabs button {
+  color: rgba(0, 0, 0, .65) !important;
+  border-radius: 6px !important;
+}
+.subtabs button:hover {
+  color: rgba(0, 0, 0, .88) !important;
+  background: rgba(255, 255, 255, .6) !important;
+}
+.subtabs button.on {
+  background: #ffffff !important;
+  color: #1677ff !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .08) !important;
+}
+
+/* ---------- Tables ---------- */
+table th {
+  background: #fafafa !important;
+  color: rgba(0, 0, 0, .75) !important;
+  border-bottom: 1px solid #f0f0f0 !important;
+  font-weight: 600 !important;
+}
+table td {
+  border-bottom: 1px solid #f0f0f0 !important;
+  color: rgba(0, 0, 0, .85) !important;
+}
+table tr:hover td { background: #fafafa !important; }
+
+/* ---------- Kanban & Calendar ---------- */
+.col, .day {
+  background: #f8fafc !important;
+  border: 1px solid #e5e7eb !important;
+  border-radius: 8px !important;
+}
+.day.today {
+  background: #e6f4ff !important;
+  border-color: #91caff !important;
+  box-shadow: none !important;
+}
+.day.today h4 big { color: #1677ff !important; }
+.day h4, .col h4 { color: rgba(0, 0, 0, .85) !important; }
+.item {
+  background: #ffffff !important;
+  border: 1px solid #e5e7eb !important;
+  border-left-width: 4px !important;
+  border-radius: 6px !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .03) !important;
+  color: rgba(0, 0, 0, .88) !important;
+}
+.item:hover { border-color: #91caff !important; box-shadow: var(--sh2) !important; }
+.item.task { background: #fffbe6 !important; border-color: #ffe58f !important; border-left-color: #faad14 !important; }
+.item.late { background: #fff2f0 !important; border-left-color: #ff4d4f !important; }
+
+/* ---------- Chips, Alerts, Drawers, Modals, Login ---------- */
+.chip {
+  background: #f5f5f5 !important;
+  border: 1px solid #e5e7eb !important;
+  color: rgba(0, 0, 0, .72) !important;
+  border-radius: 4px !important;
+}
+.chip.s-done, .chip.ready { background: #f6ffed !important; border-color: #b7eb8f !important; color: #389e0d !important; }
+.chip.s-processing, .chip.s-pending { background: #e6f4ff !important; border-color: #91caff !important; color: #0958d9 !important; }
+.chip.s-error, .chip.error { background: #fff2f0 !important; border-color: #ffccc7 !important; color: #cf1322 !important; }
+.chip.s-claude { background: #f9f0ff !important; border-color: #d3adf7 !important; color: #531dab !important; }
+.chip.exec-ai { background: #f9f0ff !important; border-color: #d3adf7 !important; color: #531dab !important; }
+.chip.exec-hm { background: #e6f4ff !important; border-color: #91caff !important; color: #0958d9 !important; }
+
+.alert { background: #fffbe6 !important; border: 1px solid #ffe58f !important; border-left: 4px solid #faad14 !important; color: #874d00 !important; border-radius: 6px !important; }
+.alert.info { background: #e6f4ff !important; border-color: #91caff !important; border-left-color: #1677ff !important; color: #003eb3 !important; }
+.alert.bad { background: #fff2f0 !important; border-color: #ffccc7 !important; border-left-color: #ff4d4f !important; color: #a8071a !important; }
+
+.drawer, .modal {
+  background: #ffffff !important;
+  color: rgba(0, 0, 0, .88) !important;
+  border: 1px solid #e5e7eb !important;
+  box-shadow: var(--sh2) !important;
+  backdrop-filter: none !important;
+}
+.drawer .dh, .modal .mh {
+  background: #ffffff !important;
+  color: rgba(0, 0, 0, .88) !important;
+  border-bottom: 1px solid #f0f0f0 !important;
+}
+.modal .mh b, .drawer .dh b { color: rgba(0, 0, 0, .88) !important; }
+.modal .mh button, .drawer .dh .dclose {
+  background: #f5f5f5 !important;
+  color: rgba(0, 0, 0, .65) !important;
+  border: 1px solid #e5e7eb !important;
+}
+.login { background: #f0f2f5 !important; }
+.login .card { background: #ffffff !important; border: 1px solid #e5e7eb !important; box-shadow: var(--sh2) !important; }
+.toast { background: #1f2937 !important; color: #ffffff !important; border-radius: 6px !important; }
+.bar { background: #f0f0f0 !important; }
+.bar i { background: #1677ff !important; }
+.bar i.behind { background: #faad14 !important; }
+code { background: #f5f5f5 !important; border: 1px solid #e5e7eb !important; color: #c41d7f !important; }
+.fsbtn.ok { background: #f6ffed !important; border-color: #b7eb8f !important; color: #389e0d !important; }
+.fsbtn.no { background: #fafafa !important; border-color: #d9d9d9 !important; color: rgba(0, 0, 0, .55) !important; }

@@ -296,6 +296,7 @@
 <link rel="stylesheet" href="/static/ui-data.css">
 <link rel="stylesheet" href="/static/ui-overlays.css">
 <link rel="stylesheet" href="/static/ui-themes.css">
+<link rel="stylesheet" href="/static/ui-antd.css">
 <script>try { var _t = localStorage.getItem("sh_theme"); if (_t && _t !== "reu") document.documentElement.dataset.theme = _t; } catch(e){}</script>
 </head>
 <body>
@@ -372,18 +373,32 @@
   <!-- TỔNG QUAN -->
   <section id="tab-overview" class="hidden">
     <div id="welcome"></div>
-    <div id="ovFlow"></div>
+    <div class="grid g4" id="kpis" style="margin-bottom:16px"></div>
     <div id="ovAlerts"></div>
-    <div class="grid g4" id="kpis"></div>
-    <div class="grid g2" style="margin-top:16px">
-      <div class="card"><h3>Việc quá hạn & sắp đến hạn (3 ngày)</h3><div id="dueList"></div></div>
-      <div class="card"><h3>Bài chờ duyệt</h3><div id="ovReview"></div></div>
+    <div class="subtabs" data-group="ov">
+      <button type="button" class="on" data-pane="action" onclick="switchSubTab('ov','action')">⚡ Cần xử lý ngay</button>
+      <button type="button" data-pane="schedule" onclick="switchSubTab('ov','schedule')">📅 Lịch & Chiến dịch</button>
+      <button type="button" data-pane="growth" onclick="switchSubTab('ov','growth')">📈 Tăng trưởng Follower</button>
+      <button type="button" data-pane="flow" onclick="switchSubTab('ov','flow')">🧭 Quy trình nhanh</button>
     </div>
-    <div class="grid g2" style="margin-top:16px">
-      <div class="card"><h3>Nội dung sắp đăng</h3><div id="upcoming"></div></div>
-      <div class="card"><h3>Chiến dịch & KPI</h3><div id="campProgress"></div></div>
+    <div class="subpane" data-group="ov" data-pane="action">
+      <div class="grid g2">
+        <div class="card"><h3>⏰ Việc quá hạn & sắp đến hạn (3 ngày)</h3><div id="dueList"></div></div>
+        <div class="card"><h3>📝 Bài chờ duyệt</h3><div id="ovReview"></div></div>
+      </div>
     </div>
-    <div class="card" style="margin-top:16px"><h3>Follower theo kênh (30 ngày)</h3><div class="chart-box"><canvas id="chartFollowers"></canvas></div></div>
+    <div class="subpane hidden" data-group="ov" data-pane="schedule">
+      <div class="grid g2">
+        <div class="card"><h3>📅 Nội dung sắp đăng</h3><div id="upcoming"></div></div>
+        <div class="card"><h3>🎯 Chiến dịch & KPI</h3><div id="campProgress"></div></div>
+      </div>
+    </div>
+    <div class="subpane hidden" data-group="ov" data-pane="growth">
+      <div class="card"><h3>📈 Follower theo kênh (30 ngày)</h3><div class="chart-box"><canvas id="chartFollowers"></canvas></div></div>
+    </div>
+    <div class="subpane hidden" data-group="ov" data-pane="flow">
+      <div id="ovFlow"></div>
+    </div>
   </section>
 
   <!-- YÊU CẦU & CHAT CLAUDE -->
@@ -832,7 +847,7 @@ const GLOBAL_TABS = ['my', 'agency', 'settings'];
 function switchSubTab(group, pane){
   document.querySelectorAll(`.subtabs[data-group="${group}"] button`).forEach(b => b.classList.toggle('on', b.dataset.pane === pane));
   document.querySelectorAll(`.subpane[data-group="${group}"]`).forEach(p => p.classList.toggle('hidden', p.dataset.pane !== pane));
-  if (group === 'stats' && pane === 'charts') setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
+  if ((group === 'stats' && pane === 'charts') || (group === 'ov' && pane === 'growth')) setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
 }
 function showTab(name){ if (!document.getElementById('tab-'+name)) name = 'overview';
   if (name !== 'agency') VIEW_ALL = false;
@@ -890,15 +905,20 @@ function drawLines(id, rows){
     data: days.map(d => (rows.find(r => r.account_key===k && r.day===d)||{}).value ?? null), spanGaps:true}; });
   // vùng tô: gradient dọc (dataset đầu đậm hơn); tô qua plugin filler bằng màu riêng
   // chỉ tô vùng cho dataset đầu, các đường sau phân biệt bằng kiểu nét
-  datasets.forEach((ds,i) => { ds.fill = i ? false : {target:'origin', above: ctx => { const a = ctx.chart.chartArea; if (!a) return 'rgba(255,255,255,.06)';
-    const vals = ds.data.filter(v => v != null), sy = ctx.chart.scales.y; const top = vals.length && sy ? Math.min(a.bottom - 1, Math.max(a.top, sy.getPixelForValue(Math.max(...vals)))) : a.top;
-    const g = ctx.chart.ctx.createLinearGradient(0, top, 0, a.bottom); g.addColorStop(0, 'rgba(255,255,255,.26)'); g.addColorStop(1, 'rgba(255,255,255,.02)'); return g; }}; });
+  const ANT_PAL = ['#1677ff', '#52c41a', '#722ed1', '#fa8c16', '#eb2f96', '#13c2c2'];
+  datasets.forEach((ds,i) => {
+    const col = ANT_PAL[i % ANT_PAL.length];
+    ds.borderColor = col; ds.pointBackgroundColor = col; ds.borderWidth = 2; ds.borderDash = [];
+    ds.fill = i ? false : {target:'origin', above: ctx => { const a = ctx.chart.chartArea; if (!a) return 'rgba(22,119,255,.08)';
+      const vals = ds.data.filter(v => v != null), sy = ctx.chart.scales.y; const top = vals.length && sy ? Math.min(a.bottom - 1, Math.max(a.top, sy.getPixelForValue(Math.max(...vals)))) : a.top;
+      const g = ctx.chart.ctx.createLinearGradient(0, top, 0, a.bottom); g.addColorStop(0, 'rgba(22,119,255,.18)'); g.addColorStop(1, 'rgba(22,119,255,.01)'); return g; }};
+  });
   charts[id]?.destroy();
   charts[id] = new Chart(document.getElementById(id), {type:'line', data:{labels: days.map(fmtDay), datasets}, options:{maintainAspectRatio:false, interaction:{mode:'index', intersect:false}, layout:{padding:{top:8}},
-    plugins:{legend:{display: datasets.length > 1, position:'bottom', align:'center', labels:{usePointStyle:true, pointStyle:'line', pointStyleWidth:24, boxWidth:24, boxHeight:8, padding:16, color:'rgba(255,255,255,.85)'}},
-      tooltip:{backgroundColor:'rgba(10,20,18,.88)', borderColor:'rgba(255,255,255,.15)', borderWidth:1, padding:10, cornerRadius:10, titleColor:'#fafafa', bodyColor:'rgba(255,255,255,.8)', titleFont:{weight:'600'}, usePointStyle:true, boxWidth:8, boxHeight:8, boxPadding:4}},
-    scales:{y:{beginAtZero:false, grid:{color:'rgba(255,255,255,.08)', drawTicks:false}, border:{display:false}, ticks:{padding:10, maxTicksLimit:5, callback: v => num(v)}},
-      x:{grid:{display:false}, border:{display:false}, ticks:{padding:8, maxRotation:0, autoSkip:true, maxTicksLimit:8}}}}});
+    plugins:{legend:{display: datasets.length > 1, position:'bottom', align:'center', labels:{usePointStyle:true, pointStyle:'circle', boxWidth:8, boxHeight:8, padding:16, color:'rgba(0,0,0,.72)'}},
+      tooltip:{backgroundColor:'#ffffff', borderColor:'#e5e7eb', borderWidth:1, padding:10, cornerRadius:6, titleColor:'rgba(0,0,0,.88)', bodyColor:'rgba(0,0,0,.72)', titleFont:{weight:'600'}, usePointStyle:true, boxWidth:8, boxHeight:8, boxPadding:4}},
+    scales:{y:{beginAtZero:false, grid:{color:'#f0f0f0', drawTicks:false}, border:{display:false}, ticks:{padding:10, maxTicksLimit:5, color:'rgba(0,0,0,.55)', callback: v => num(v)}},
+      x:{grid:{display:false}, border:{display:false}, ticks:{padding:8, maxRotation:0, autoSkip:true, maxTicksLimit:8, color:'rgba(0,0,0,.55)'}}}}});
 }
 function kpiBars(c){ return (c.kpi_progress||[]).map(k => `<div class="small" style="margin-top:6px">${esc(k.label)}: <b>${num(k.actual)}</b> / ${num(k.target)}
   ${k.behind?chip('warn',{warn:'Đang chậm'}):''}<div class="bar"><i class="${k.behind?'behind':''}" style="width:${Math.min(100,k.pct*100)}%"></i>${k.pace!=null?`<b style="left:${k.pace*100}%" title="Mốc theo thời gian"></b>`:''}</div></div>`).join(''); }
