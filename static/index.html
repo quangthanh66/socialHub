@@ -524,13 +524,13 @@
 
   <section id="tab-stats" class="hidden">
     <div class="subtabs" data-group="stats">
-      <button type="button" class="on" data-pane="imps" onclick="switchSubTab('stats','imps')">💡 Cải tiến kênh (B13–B14)</button>
+      <button type="button" class="on" data-pane="imps" onclick="switchSubTab('stats','imps')">💡 Đề xuất cải tiến</button>
       <button type="button" data-pane="track" onclick="switchSubTab('stats','track')">🧠 Theo dõi & Tự học</button>
       <button type="button" data-pane="charts" onclick="switchSubTab('stats','charts')">📈 Biểu đồ & Số liệu kênh</button>
       <button type="button" data-pane="formats" onclick="switchSubTab('stats','formats')">🎬 Định dạng & Từng bài</button>
     </div>
     <div class="subpane" data-group="stats" data-pane="imps">
-      <div class="card"><h3>💡 B13–B14: Đề xuất cải tiến kênh (FB Group & AI nền tảng)</h3><div id="pjImps"><span class="mute small">Đang tải…</span></div></div>
+      <div class="card"><h3>💡 Đề xuất cải tiến kênh (FB Group & AI nền tảng)</h3><div id="pjImps"><span class="mute small">Đang tải…</span></div></div>
     </div>
     <div class="subpane hidden" data-group="stats" data-pane="track">
       <div class="card"><h3>🧠 Theo dõi bài đã đăng & Tự học cho lịch tuần sau</h3><div id="pjTrack"><span class="mute small">Đang tải…</span></div></div>
@@ -561,21 +561,21 @@
   <!-- THÔNG TIN DỰ ÁN -->
   <section id="tab-project" class="hidden">
     <div class="subtabs" data-group="proj">
-      <button type="button" class="on" data-pane="spec" onclick="switchSubTab('proj','spec')">📋 Đặc tả dự án (B1–B2)</button>
-      <button type="button" data-pane="channels" onclick="switchSubTab('proj','channels')">📺 Kênh & Cấu hình B3</button>
+      <button type="button" class="on" data-pane="spec" onclick="switchSubTab('proj','spec')">📋 Đặc tả dự án</button>
+      <button type="button" data-pane="channels" onclick="switchSubTab('proj','channels')">📺 Kênh & Cấu hình</button>
       <button type="button" data-pane="files" onclick="switchSubTab('proj','files')">📁 Drive & Tài nguyên</button>
       <button type="button" data-pane="knowledge" onclick="switchSubTab('proj','knowledge')">📖 Hồ sơ & Quy tắc</button>
     </div>
     <div class="subpane" data-group="proj" data-pane="spec">
       <div class="card">
-        <div class="row" style="align-items:center;margin-bottom:8px"><h3 class="auto" style="margin:0">📋 B1–B2: Đặc tả dự án & Bộ nhớ Context AI</h3><span></span>
+        <div class="row" style="align-items:center;margin-bottom:8px"><h3 class="auto" style="margin:0">📋 Đặc tả dự án & Bộ nhớ Context AI</h3><span></span>
           <button class="b sm auto mgr" onclick="pickProjectFile()">📦 Import dự án (.zip / .rar)</button>
         </div>
         <div id="pjSpec"><span class="mute small">Đang tải…</span></div>
       </div>
     </div>
     <div class="subpane hidden" data-group="proj" data-pane="channels">
-      <div class="card"><h3>Tài khoản / kênh (bấm ⚙️ Cấu hình kênh B3 cho từng kênh)</h3><div class="tw" id="pjAccounts"></div></div>
+      <div class="card"><h3>Tài khoản / kênh</h3><div class="tw" id="pjAccounts"></div></div>
       <div class="card" style="margin-top:16px"><h3>🔗 Kết nối kênh (OAuth — chỉ đọc insight sâu)</h3><div id="pjOAuth"><span class="mute small">Đang tải…</span></div></div>
     </div>
     <div class="subpane hidden" data-group="proj" data-pane="files">
@@ -1661,13 +1661,13 @@ async function loadProject(){
   CREDS = Object.fromEntries(cr.map(c => [c.account_key, c]));
   KN = kn;
   const fol = Object.fromEntries(ov.followers.map(f => [f.account_key, f]));
-  $('#pjAccounts').innerHTML = '<table><tr><th>Kênh</th><th>Tên / handle</th><th>Mã kênh</th><th>Cách lấy số liệu</th><th>Follower</th><th>Cấu hình B3</th><th>Đăng nhập</th></tr>' +
+  $('#pjAccounts').innerHTML = '<table><tr><th>Kênh</th><th>Tên / handle</th><th>Mã kênh</th><th>Cách lấy số liệu</th><th>Follower</th><th>Cấu hình kênh</th><th>Đăng nhập</th></tr>' +
     b.accounts.map(a => { const f = fol[a.account_key];
       return `<tr><td><div style="display:flex;gap:8px;align-items:center">${dot(a.account_key)}${esc(PL[a.platform]||a.platform)}</div></td>
         <td>${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.handle||a.url)}</a>` : esc(a.handle||'—')}</td>
         <td class="small mute">${esc(a.account_key)}</td><td>${chip(a.demo ? 'demo' : a.stats_source, {api:'Tự động (API)', manual:'Nhập tay / CSV / Claude', demo:'Dữ liệu giả'})}</td>
         <td>${f ? num(f.value) : '—'}</td>
-        <td><button class="b p sm auto" onclick="openChannelB3('${b.id}','${a.account_key}')">⚙️ Cấu hình B3</button></td>
+        <td><button class="b p sm auto" onclick="openChannelB3('${b.id}','${a.account_key}')">⚙️ Cấu hình kênh</button></td>
         <td><button class="b sm keybtn" onclick="openCred('${a.account_key}')" title="Xem tài khoản đăng nhập"><span class="kd ${CREDS[a.account_key]?.has_password?'':'no'}"></span>🔑 Tài khoản</button></td></tr>`; }).join('') + '</table>';
   $('#kFile').innerHTML = `Lưu ở <code>${esc(kn.knowledge_file)}</code> · Claude đọc phần này trước khi lên kế hoạch và viết nội dung.${isMgr()?'':' Chỉ quản lý được sửa.'}`;
   $('#kView').innerHTML = kn.knowledge.trim() ? md(kn.knowledge) : '<div class="alert">Chưa có thông tin thương hiệu. Claude sẽ chỉ viết khung và đánh dấu [cần thông tin]. Quản lý bấm "Sửa" để điền.</div>';
@@ -1999,7 +1999,7 @@ async function loadSpec(bid){
   let h = missSet.size ? `<div class="alert bad" style="margin-bottom:8px">⚠️ Còn thiếu <b>${missSet.size}</b> thông tin bắt buộc (${d.missing_fields.map(x => esc(x.label)).join(', ')}). Điền trực tiếp hoặc bấm <b>✨ AI điền hết các ô thiếu</b>.</div>` : '';
   h += renderSpecFieldsHtml(d.spec || {}, 'sp', missSet, bid);
   if (mgr) h += `<div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
-    <button type="button" class="b p auto" onclick="saveSpec('${bid}')">💾 Lưu đặc tả & Nạp context AI (B2)</button>
+    <button type="button" class="b p auto" onclick="saveSpec('${bid}')">💾 Lưu đặc tả & Nạp context AI</button>
     <button type="button" class="b auto" onclick="aiFillSpec('${bid}',null,'sp',this)">✨ AI điền hết các ô trống</button>
     <span></span></div>`;
   el.innerHTML = h;
@@ -2008,7 +2008,7 @@ async function saveSpec(bid){
   const data = collectSpecFrom('sp');
   try {
     const r = await api(`/api/brands/${bid}/spec`, J('PUT', data));
-    toast('✓ Đã lưu đặc tả B1 & nạp bộ nhớ context dự án (B2)!');
+    toast('✓ Đã lưu đặc tả & nạp bộ nhớ context dự án!');
     loadSpec(bid); loadProject();
   } catch(e){ toast(e.message); }
 }
@@ -2024,7 +2024,7 @@ async function openChannelB3(bid, accKey){
 
   // B3.1 Trend & từ khóa
   h += `<div class="card" style="margin-top:12px;padding:12px">
-    <div class="row" style="align-items:center"><b class="small">🔥 B3.1 Ý tưởng, Link video xu hướng & Từ khóa nhiều view</b><span></span>
+    <div class="row" style="align-items:center"><b class="small">🔥 Ý tưởng, Link video xu hướng & Từ khóa nhiều view</b><span></span>
       ${mgr ? `<button type="button" class="b p sm auto" onclick="aiChTrends('${bid}','${accKey}',this)">✨ AI gợi ý trend & từ khóa</button>` : ''}</div>
     <label style="margin-top:8px">Link video / bài đăng đang lên xu hướng (mỗi dòng 1 link TikTok/FB, có thể kèm <code>| ghi chú</code>)</label>
     <textarea id="ch3Links" style="min-height:76px" placeholder="https://www.tiktok.com/@.../video/... | Hook mở đầu rất cuốn&#10;https://www.facebook.com/reel/...">${esc(linksTxt)}</textarea>
@@ -2034,7 +2034,7 @@ async function openChannelB3(bid, accKey){
 
   // B3.2 Đối tượng thu hút + Confirm
   h += `<div class="card" style="margin-top:12px;padding:12px;${p.audience_confirmed ? 'border-color:#86efac' : ''}">
-    <div class="row" style="align-items:center"><b class="small">🎯 B3.2 Đối tượng thu hút của kênh</b>
+    <div class="row" style="align-items:center"><b class="small">🎯 Đối tượng thu hút của kênh</b>
       ${p.audience_confirmed ? `<span class="chip s-done">✓ Đã xác nhận (${esc(p.audience_confirmed_by)})</span>` : '<span class="chip s-pending">Chưa xác nhận</span>'}
       <span></span>
       ${mgr ? `<button type="button" class="b p sm auto" onclick="aiChAudience('${bid}','${accKey}',this)">✨ AI phân tích đối tượng</button>` : ''}</div>
@@ -2053,12 +2053,12 @@ async function openChannelB3(bid, accKey){
 
   // B3.3 Ảnh nhân vật đại diện
   h += `<div class="card" style="margin-top:12px;padding:12px">
-    <div class="row" style="align-items:center"><b class="small">🧑 B3.3 Ảnh nhân vật đại diện kênh (nguyên liệu dựng ảnh Higgfields / ChatGPT / Flow)</b><span></span>
+    <div class="row" style="align-items:center"><b class="small">🧑 Ảnh nhân vật đại diện kênh (nguyên liệu dựng ảnh Higgfields / ChatGPT / Flow)</b><span></span>
       ${mgr ? `<button type="button" class="b p sm auto" onclick="uploadChAvatar('${bid}','${accKey}')">⬆ Upload ảnh nhân vật</button>` : ''}</div>
     ${avs.length ? `<div class="av-grid">${avs.map(a => `<div class="av-card"><img src="${esc(a.url)}" alt="${esc(a.filename)}"><div class="small" style="margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.filename)}">${esc(a.filename)}</div>${mgr ? `<button type="button" class="b sm danger" style="margin-top:4px;width:100%" onclick="delChAvatar('${bid}','${accKey}','${a.id}')">Xóa</button>` : ''}</div>`).join('')}</div>`
       : '<div class="small mute" style="margin-top:6px">Chưa có ảnh nhân vật đại diện. Bấm <b>⬆ Upload ảnh nhân vật</b> để nạp làm ảnh gốc cho các video của kênh.</div>'}
   </div>`;
-  openDrawer(`⚙️ Cấu hình kênh B3: ${accKey}`, h, true, true);
+  openDrawer(`⚙️ Cấu hình kênh: ${accKey}`, h, true, true);
 }
 async function saveChTrends(bid, accKey){
   const lines = ($('#ch3Links').value || '').split('\n').map(s => s.trim()).filter(Boolean).map(l => {
@@ -2103,10 +2103,10 @@ async function loadImprovements(bid){
   if (B().id !== bid) return;
   const items = d.items || [], mgr = isMgr();
   let h = `<div class="row" style="gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap">
-    ${mgr ? `<button class="b p sm auto" onclick="proposeImps('${bid}',this)">✨ AI đề xuất cải tiến kênh (B13)</button>` : ''}
+    ${mgr ? `<button class="b p sm auto" onclick="proposeImps('${bid}',this)">✨ AI đề xuất cải tiến kênh</button>` : ''}
     <span class="small mute">Gồm gợi ý share/tham gia group FB cùng chủ đề (chạy bán tự động chậm, giới hạn an toàn/ngày) & tận dụng AI nền tảng dựng kịch bản.</span><span></span></div>`;
   if (!items.length) { el.innerHTML = h + '<div class="small mute">Chưa có đề xuất cải tiến nào. Bấm nút trên để AI phân tích & đề xuất.</div>'; return; }
-  const stMap = {proposed:'Chờ duyệt (B14)', running:'Đang chạy bán tự động', done:'Đã hoàn thành', rejected:'Đã bỏ qua'};
+  const stMap = {proposed:'Chờ duyệt', running:'Đang chạy bán tự động', done:'Đã hoàn thành', rejected:'Đã bỏ qua'};
   h += items.map(it => `<div class="card" style="padding:10px 12px;margin-bottom:8px;${it.status==='running'?'border-color:#93c5fd':''}">
     <div class="row" style="align-items:center;gap:6px">
       <span class="chip">${esc(it.category_label)}</span>
@@ -2119,18 +2119,18 @@ async function loadImprovements(bid){
     <div class="row" style="margin-top:8px;gap:6px;align-items:center;flex-wrap:wrap">
       <span class="small mute">Giới hạn an toàn: <b>${it.daily_limit}/ngày</b>${it.request_id ? ` · <a href="#requests" onclick="showTab('requests');return false">Xem YC #${it.request_id}</a>` : ''}</span>
       <span></span>
-      ${mgr && it.status==='proposed' ? `<button class="b ok sm auto" onclick="approveImp('${bid}',${it.id})">✓ Chốt & Yêu cầu tool làm (B14)</button><button class="b sm auto danger" onclick="rejectImp('${bid}',${it.id})">✕ Bỏ qua</button>` : ''}
+      ${mgr && it.status==='proposed' ? `<button class="b ok sm auto" onclick="approveImp('${bid}',${it.id})">✓ Chốt & Yêu cầu tool làm</button><button class="b sm auto danger" onclick="rejectImp('${bid}',${it.id})">✕ Bỏ qua</button>` : ''}
       ${mgr && it.status!=='proposed' ? `<button class="b sm auto danger" onclick="delImp('${bid}',${it.id})">Xóa</button>` : ''}
     </div></div>`).join('');
   el.innerHTML = h;
 }
 async function proposeImps(bid, btn){
   const old = btn.textContent; btn.disabled = true; btn.textContent = '⏳ AI đang đề xuất…';
-  try { const r = await api(`/api/brands/${bid}/improvements/propose`, J('POST', {})); toast(`✨ Đã tạo ${(r.created||[]).length} đề xuất cải tiến (B13)`); loadImprovements(bid); } catch(e){ toast(e.message); btn.disabled = false; btn.textContent = old; }
+  try { const r = await api(`/api/brands/${bid}/improvements/propose`, J('POST', {})); toast(`✨ Đã tạo ${(r.created||[]).length} đề xuất cải tiến`); loadImprovements(bid); } catch(e){ toast(e.message); btn.disabled = false; btn.textContent = old; }
 }
 async function approveImp(bid, iid){
   const note = prompt('Ghi chú thêm cho Claude Core khi chạy đề xuất cải tiến này (có thể để trống):') || '';
-  try { const r = await api(`/api/brands/${bid}/improvements/${iid}/approve`, J('POST', {note})); toast(`✓ Đã chốt B14 & gửi Claude Core chạy bán tự động (YC #${r.request_id})`); loadImprovements(bid); syncNow(); } catch(e){ toast(e.message); }
+  try { const r = await api(`/api/brands/${bid}/improvements/${iid}/approve`, J('POST', {note})); toast(`✓ Đã chốt & gửi Claude Core chạy bán tự động (YC #${r.request_id})`); loadImprovements(bid); syncNow(); } catch(e){ toast(e.message); }
 }
 async function rejectImp(bid, iid){ await api(`/api/brands/${bid}/improvements/${iid}/reject`, J('POST', {})); loadImprovements(bid); }
 async function delImp(bid, iid){ if (!confirm('Xóa đề xuất này?')) return; await api(`/api/brands/${bid}/improvements/${iid}`, {method:'DELETE'}); loadImprovements(bid); }
@@ -2139,7 +2139,7 @@ function openImport(d){
   const ex = d.existing; IMPORT_UPLOAD = d.zip ? d.zip.upload_id : null;
   const sp = d.spec || {};
   const missSet = new Set((d.missing_fields || []).map(x => x.field));
-  openModal(ex ? `Cập nhật dự án "${ex.name}"` : 'Kiểm tra & bổ sung đặc tả dự án (B1)', '📄', `
+  openModal(ex ? `Cập nhật dự án "${ex.name}"` : 'Kiểm tra & bổ sung đặc tả dự án', '📄', `
     <p class="small mute" style="margin:8px 0 0">Đọc từ file <b>${esc(d.filename)}</b>. Các ô <b style="color:var(--bad)">viền đỏ</b> đang bị thiếu thông tin — bắt buộc điền đủ hoặc bấm <b>✨ AI điền hết ô thiếu</b> trước khi lưu.</p>
     ${d.zip ? `<div class="imp-note"><b>Gói tài nguyên:</b> ${num(d.zip.files)} file · ${fmtSize(d.zip.size)}${d.zip.md_name ? ` · thông tin lấy từ <code>${esc(d.zip.md_name)}</code>` : ' · <b>chưa có file .md</b>'}</div>` : ''}
     ${missSet.size ? `<div class="alert bad" style="margin-top:8px">⚠️ Thiếu <b>${missSet.size}</b> mục bắt buộc: ${(d.missing_fields||[]).map(x => esc(x.label)).join(', ')}. <button type="button" class="b sm p auto" style="margin-left:8px" onclick="aiFillSpec('',null,'imsp',this)">✨ AI điền hết ô thiếu</button></div>` : ''}
@@ -2745,11 +2745,11 @@ async function openFlowPopup(type, id, mode){
     if (kind === 'video') {
       isWide = true;
       const vJob = vids[0] || null;
-      const vSide = `<div class="fl-vside"><div class="flhd" style="margin-top:10px"><label>🎬 Xem trước & Kiểm duyệt video (B10)</label>${vJob && vJob.status==='approved' ? '<span class="chip s-done">✓ Đã chốt video</span>' : ''}</div>
+      const vSide = `<div class="fl-vside"><div class="flhd" style="margin-top:10px"><label>🎬 Xem trước & Kiểm duyệt video</label>${vJob && vJob.status==='approved' ? '<span class="chip s-done">✓ Đã chốt video</span>' : ''}</div>
         ${vLatest
           ? `<video controls src="/api/media/assets/${vLatest.asset_id}" style="width:100%;max-height:520px;border-radius:12px;background:#000"></video>
              <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
-               ${mgr && vJob && vJob.status!=='approved' ? `<button type="button" class="b ok sm auto" onclick="approveMediaJob(${vJob.id},${vLatest.n}).then(()=>openFlowPopup('${type}',${id},'content'))">✓ Chốt video (B10)</button>` : ''}
+               ${mgr && vJob && vJob.status!=='approved' ? `<button type="button" class="b ok sm auto" onclick="approveMediaJob(${vJob.id},${vLatest.n}).then(()=>openFlowPopup('${type}',${id},'content'))">✓ Chốt video</button>` : ''}
                ${mgr ? `<button type="button" class="b sm auto" onclick="flRequestVideoRedo('${type}',${id})">↻ Yêu cầu tạo lại</button>` : ''}
                <a class="b sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video</a>
                ${mgr ? `<button type="button" class="b sm auto" onclick="flPickMedia('video')">⬆ Tải video lên</button>` : ''}<span></span></div>`
@@ -2772,7 +2772,7 @@ async function openFlowPopup(type, id, mode){
         <button type="button" class="b p sm auto" onclick="openMediaComposer({kind:'video'${widRef ? `,work_id:${widRef}` : ''}})">🎬 ${vLatest ? 'Tạo lại video' : 'Tạo video'}</button>` : ''}</div></div>`;
     if (vLatest) h += `<video controls src="/api/media/assets/${vLatest.asset_id}" style="width:100%;max-height:360px;border-radius:8px;background:#000;margin-top:6px"></video>
       <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><a class="b p sm auto" href="/api/media/assets/${vLatest.asset_id}?download=1" download>⬇ Tải video (.mp4)</a>
-        ${mgr && vids[0] && vids[0].status!=='approved' ? `<button type="button" class="b ok sm auto" onclick="approveMediaJob(${vids[0].id},${vLatest.n}).then(()=>openFlowPopup('${type}',${id},'publish'))">✓ Chốt video (B10)</button>` : ''}
+        ${mgr && vids[0] && vids[0].status!=='approved' ? `<button type="button" class="b ok sm auto" onclick="approveMediaJob(${vids[0].id},${vLatest.n}).then(()=>openFlowPopup('${type}',${id},'publish'))">✓ Chốt video</button>` : ''}
         ${st.gdrive_connected && mgr ? `<button type="button" class="b sm auto" onclick="gdriveExportMedia('${st.brand_id}',${vLatest.asset_id})">☁️ Lưu lên Drive</button>` : ''}<span></span></div>`;
     else h += `<div class="small mute" style="margin-top:4px">Chưa có file video. Bấm "🎬 Tạo video" hoặc "⬆ Tải video/audio" để gắn file đã tạo xong cho cả team xem.</div>`;
     if (aLatest) h += `<audio controls src="/api/media/assets/${aLatest.asset_id}" style="width:100%;margin-top:8px"></audio>
@@ -2780,10 +2780,10 @@ async function openFlowPopup(type, id, mode){
     const vObj = vids[0] || null;
     const vVoiceObj = (VOICES_LIST || []).find(x => x.id === (d.voice_id || (vObj && vObj.config && vObj.config.voice_id)));
     h += `<div class="small" style="margin-top:10px;padding:8px 10px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0">
-      <b>📊 Bảng thông tin xuất video (B11):</b>
+      <b>📊 Bảng thông tin xuất video:</b>
       Thời lượng: <b>${(vLatest && vLatest.duration_sec) || (vObj && vObj.config && vObj.config.duration) || 24}s</b> ·
       Giọng đọc: <b>${esc(vVoiceObj ? vVoiceObj.name : (d.voice_id || 'Microsoft Edge'))}</b> ·
-      Trạng thái video: <b>${vObj ? (vObj.status==='approved'?'✓ Đã chốt':'Chờ duyệt B10') : 'Chưa xuất'}</b> ·
+      Trạng thái video: <b>${vObj ? (vObj.status==='approved'?'✓ Đã chốt':'Chờ duyệt') : 'Chưa xuất'}</b> ·
       Tiêu hao: <b>${vLatest ? (vLatest.credits ? vLatest.credits + ' credit' : '0 credit (nội bộ)') : '0 credit'}</b>
     </div>`;
     h += `</div>`;
@@ -2853,7 +2853,7 @@ async function flRequestVideoRedo(type, id){
   try {
     await api('/api/requests', J('POST', {
       brand_id: FL_ST.brand_id, kind: 'video',
-      text: `[B10 Yêu cầu tạo lại video cho ${type} #${id}: ${FL_ST.title}]\nGóp ý cần sửa: ${fb.trim()}\nGiọng đọc đã chọn: ${FL_ST.data && FL_ST.data.voice_id || 'Microsoft Edge'}`,
+      text: `[Yêu cầu tạo lại video cho ${type} #${id}: ${FL_ST.title}]\nGóp ý cần sửa: ${fb.trim()}\nGiọng đọc đã chọn: ${FL_ST.data && FL_ST.data.voice_id || 'Microsoft Edge'}`,
     }));
     toast('↻ Đã gửi yêu cầu tạo lại video cho Claude Core!');
     closeDrawer(); showTab('requests');
