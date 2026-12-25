@@ -440,6 +440,7 @@
 
   <!-- LỊCH -->
   <section id="tab-contents" class="hidden">
+    <div id="calBusy" class="alert info hidden" style="margin-bottom:12px"></div>
     <div class="card" style="margin-bottom:16px"><h3>✨ AI đọc kênh, phân tích & gợi ý lịch (1–4 tuần)</h3><div id="pjAI"><span class="mute small">Đang tải…</span></div></div>
     <div class="row" style="margin-bottom:12px">
       <button class="b p auto" id="xNew">+ Thêm bài</button>
@@ -1137,7 +1138,7 @@ $('#rqSend').onclick = async () => {
   $('#rqSend').disabled = true;
   try { const sent = await sendRequest({brand_id: BRAND, text, kind: $('#rqKind').value, preview: $('#rqPreview').checked && $('#rqKind').value==='plan'});
     $('#rqText').value = ''; $('#rqPreview').checked = false; RQ_SRC = null; renderRqSrc();
-    const sm = $('#rqSentMsg'); if (sm) { sm.textContent = `✓ Đã gửi yêu cầu #${sent.id} cho Claude Core xử lý!`; sm.classList.remove('hidden'); }
+    const sm = $('#rqSentMsg'); if (sm) { sm.innerHTML = `✓ Đã gửi yêu cầu #${sent.id} cho Claude Core xử lý! Task và kết quả sẽ tự động hiển thị ở tab <b>2. Phân tích & Lịch</b>. <button type="button" class="b sm p auto" style="margin-left:8px" onclick="showTab('contents')">→ Mở 2. Phân tích & Lịch</button>`; sm.classList.remove('hidden'); }
     loadRequests(); syncNow(); } catch(e){ toast(e.message); } finally { $('#rqSend').disabled = false; } };
 $('#rqText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#rqSend').click(); } });
 $('#rqFilter').onchange = loadRequests;
@@ -3091,6 +3092,11 @@ async function syncNow(){
     NEED = s.need_info; busy = s.busy;
     const nb = NEED.filter(n => n.brand_id === BRAND).length;
     $('#nReq').textContent = nb; $('#nReq').classList.toggle('hidden', !nb);
+    const cb = $('#calBusy');
+    if (cb) {
+      if (busy > 0) { cb.innerHTML = `<span class="spin"></span>Claude Core đang xử lý <b>${busy}</b> yêu cầu — kết quả & task sẽ tự động hiển thị trên lịch ngay khi xong.`; cb.classList.remove('hidden'); }
+      else cb.classList.add('hidden');
+    }
     if (STAMP !== null && s.stamp !== STAMP) PENDING_REFRESH = true;
     STAMP = s.stamp;
     if (PENDING_REFRESH && $('#drawer').classList.contains('hidden') && !typing() && !document.hidden) {

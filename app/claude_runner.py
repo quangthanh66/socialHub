@@ -85,6 +85,16 @@ lịch... còn hiệu lực) và danh sách thành viên kèm kỹ năng.
   2) Luôn gửi Phiếu đề xuất (B7–B8) để nhân sự chốt kịch bản & chọn giọng đọc (Microsoft Edge miễn phí) trước khi dựng.
   3) Dựng video (B9): ghép ảnh (Google Flow) + kịch bản 24s + giọng đọc đã chọn + ffmpeg → gắn video thành phẩm qua
      attach_media để nhân sự kiểm duyệt ở B10 và xuất đầy đủ bảng thông tin (Caption, Hashtag, Cmt, CTA, Credit) ở B11.
+- QUY TẮC NGHIỆP VỤ QUAN TRỌNG: Tab "Yêu cầu" trên UI CHỈ dùng để nhân viên gửi lệnh, KHÔNG hiển thị danh sách kết quả
+  ở đó. Nhân viên sẽ xem TẤT CẢ task, kịch bản, đề xuất và video thành phẩm tại tab "2. Phân tích & Lịch".
+  Vì vậy, với MỌI yêu cầu tạo nội dung/video/việc từ tab Yêu cầu:
+  + BẮT BUỘC tạo hoặc cập nhật bài trong lịch (`create_content` / `update_content` với `planned_at` mặc định là hôm nay
+    nếu không chỉ định ngày khác, điền đầy đủ `hook`, `script`, `caption`, `hashtags`, `cta`, `request_id={root}`).
+  + Nếu có file video/audio thành phẩm, gắn thẳng vào `content_id` của bài đó qua `attach_media(..., content_id=...,
+    request_id={root})` để nhân viên bấm xem, duyệt (B10) và xuất thông tin (B11) ngay trong tab "2. Phân tích & Lịch".
+  + Với yêu cầu tạo/edit video: BƯỚC 1 hãy tạo bài ở trạng thái `drafting` kèm kịch bản 24s, giọng đọc đề xuất và ghi chú
+    ước tính credit/đánh giá video nguồn trong `brief`/`caption` để nhân viên mở popup **Nội dung** tại tab "2. Phân tích
+    & Lịch" chọn giọng Microsoft Edge, chỉnh sửa và bấm xác nhận xuất video.
 - {exec_rule}
 - Không dùng từ ngữ tuyệt đối/khó chứng minh theo luật quảng cáo (nhất, số 1, duy nhất, 100%, cam kết...).
 - SocialHub không đăng bài. Bạn không được đặt bài sang "ready"/"posted" hay việc sang "done" (người duyệt làm).
@@ -306,6 +316,13 @@ def process(rid):
             execute("UPDATE requests SET cost_usd=?, duration_ms=? WHERE id=?", (cost["cost_usd"], cost["duration_ms"], rid))
         n = {t: one(f"SELECT COUNT(*) n FROM {t} WHERE request_id=? AND deleted_at IS NULL", (root,))["n"]
              for t in ("tasks", "contents", "campaigns")}
+        # Quy tắc nghiệp vụ: mọi kết quả từ tab Yêu cầu (không phải report/followup) phải hiện ở tab 2. Phân tích & Lịch.
+        # Nếu Claude trả kết quả xong mà chưa tạo content/task nào, hệ thống tự tạo 1 bài trên lịch hôm nay để không bao giờ mất kết quả.
+        cur_after = one("SELECT status, result, kind, requested_by FROM requests WHERE id=?", (rid,))
+        if (cur_after and cur_after["status"] == "done" and cur_after["kind"] in ("free", "video", "plan")
+                and n["contents"] == 0 and n["tasks"] == 0 and (cur_after["result"] or "").strip()):
+            _auto_publish_result_to_calendar(req, root, cur_after["result"])
+            n["contents"] = 1
         log("INFO", f"Yêu cầu #{rid} xong: {n['tasks']} việc, {n['contents']} bài, {n['campaigns']} chiến dịch "
                     f"(~${cost['cost_usd']:.3f})")
     except subprocess.TimeoutExpired:
@@ -316,6 +333,44 @@ def process(rid):
         log("ERROR", f"Yêu cầu #{rid}: {e}")
     finally:
         auth.drop_run_token(token)
+
+
+def _auto_publish_result_to_calendar(req, root, result_text):
+    """Đảm bảo 100% kết quả từ tab Yêu cầu đều có mục hiển thị tại tab 2. Phân tích & Lịch (kèm ai_works & media)."""
+    from . import accounts, ai, media
+    ai.ensure_schema()
+    media.ensure_schema()
+    bid = req["brand_id"]
+    b = get_brand(bid) or {"accounts": {}}
+    first_plat = next(iter((b.get("accounts") or {}).keys()), "")
+    acc_key = f"{bid}:{first_plat}" if first_plat else ""
+    now_vn = datetime.now(timezone(timedelta(hours=7)))
+    planned = f"{now_vn:%Y-%m-%d}T19:30"
+    title = (req.get("text") or "Yêu cầu phát sinh").strip().splitlines()[0][:100]
+    fmt = "video_ngan" if req.get("kind") == "video" else "khac"
+    now = now_iso()
+    cid = execute(
+        "INSERT INTO contents(title, brief, caption, brand_id, account_key, assignee, planned_at, status, format, request_id, created_at, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (title, req.get("text") or "", result_text[:5000], bid, acc_key, req.get("requested_by") or "",
+         planned, "review", fmt, root, now, now),
+    )
+    ws = accounts.project_workspace(bid) or 1
+    kind = "video" if fmt == "video_ngan" else "caption"
+    data = ai.clean_work({"title": title, "caption": result_text[:5000], "notes": req.get("text") or ""}, kind)
+    wid_ = execute(
+        "INSERT INTO ai_works(workspace_id, brand_id, content_id, kind, length, title, request, status, versions, created_by, created_at, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (ws, bid, cid, kind, "short", title[:120], (req.get("text") or "")[:4000], "review",
+         json.dumps([{"n": 1, "data": data, "feedback": "", "created_at": now, "created_by": "Claude Core"}], ensure_ascii=False),
+         "Claude Core", now, now),
+    )
+    # Gắn lại các media_jobs thuộc request_id này vào content_id & work_id vừa tạo
+    execute(
+        "UPDATE media_jobs SET content_id=COALESCE(content_id, ?), work_id=COALESCE(work_id, ?), updated_at=? WHERE request_id=?",
+        (cid, wid_, now, root),
+    )
+    log("INFO", f"Tự động đưa kết quả yêu cầu #{root} lên tab 2. Phân tích & Lịch (content #{cid})")
 
 
 def _worker():
