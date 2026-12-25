@@ -515,39 +515,16 @@
     <div class="card" style="margin-top:16px"><h3>Tài khoản / kênh (bấm ⚙️ Cấu hình kênh B3 cho từng kênh)</h3><div class="tw" id="pjAccounts"></div></div>
     <div class="card" style="margin-top:16px"><h3>🔗 Kết nối kênh (OAuth — chỉ đọc insight sâu)</h3><div id="pjOAuth"><span class="mute small">Đang tải…</span></div></div>
     <div class="card" style="margin-top:16px"><h3>Tài nguyên dự án</h3><div id="pjFiles"></div></div>
-    <div class="grid g2" style="margin-top:16px;align-items:start">
-      <div class="card">
-        <div class="row" style="margin-bottom:8px"><h3 class="auto" style="margin:0">Thông tin & quy tắc thương hiệu</h3><span></span>
-          <button class="b sm auto mgr" id="kHist">Phiên bản cũ</button><button class="b sm auto mgr" id="kEdit">Sửa</button></div>
-        <div class="small mute" id="kFile" style="margin-bottom:8px"></div>
-        <div id="kVersions" class="hidden res" style="margin-bottom:10px"></div>
-        <div id="kView" class="md"></div>
-        <div id="kEditBox" class="hidden">
-          <textarea id="kText" style="min-height:460px;font-family:ui-monospace,Consolas,monospace;font-size:13px"></textarea>
-          <div class="row" style="margin-top:10px"><button class="b p auto" id="kSave">Lưu</button><button class="b auto" id="kCancel">Hủy</button>
-            <span class="small mute">Dùng dấu # cho tiêu đề, dấu - cho từng ý.</span></div>
-        </div>
-      </div>
-      <div>
-        <div class="card">
-          <h3>Thông tin đã chốt</h3>
-          <p class="small mute" style="margin-top:0">Giá, ưu đãi, lịch sự kiện… đã được duyệt. Claude CHỈ dùng số liệu ở đây khi viết caption.</p>
-          <div id="pjFacts"></div>
-          <div class="row" style="margin-top:8px"><input id="fLabel" placeholder="Tên (vd Ưu đãi Noel)"><input id="fValue" placeholder="Nội dung đã chốt"></div>
-          <div class="row" style="margin-top:6px"><input id="fFrom" type="date" title="Hiệu lực từ"><input id="fTo" type="date" title="Hết hạn"><button class="b auto" id="fAdd">Thêm</button></div>
-        </div>
-        <div class="card" style="margin-top:16px"><h3>Thành viên dự án</h3><div id="pjPeople"></div><p class="small mute">Thêm/sửa thành viên ở Cài đặt → Thành viên.</p></div>
-        <div class="card" style="margin-top:16px"><h3>Quy tắc chung của SocialHub</h3>
-          <ul class="rules">
-            <li>Tool <b>không đăng bài</b>, không trả lời comment hay tin nhắn. Người phụ trách tự đăng trên app rồi dán link, chọn "Đã đăng".</li>
-            <li>Bài phải qua <b>Chờ duyệt → Đã duyệt</b> (quản lý duyệt). Caption còn chỗ trống [ ] hoặc checklist chưa xong thì không duyệt được. Sửa caption sau khi duyệt phải duyệt lại.</li>
-            <li>Claude chạy trên máy chủ chỉ dùng công cụ của SocialHub, không đụng file/chương trình khác; không tự duyệt, không tự đánh dấu Xong/Đã đăng; mỗi yêu cầu tối đa 40 mục.</li>
-            <li>Tài nguyên dự án (file zip) chỉ được <b>lưu</b> trên máy chủ, không bao giờ chạy ở đó. Sản xuất (chạy code, dựng video…) làm trên máy nhân viên; xong thì ghi kết quả/link vào việc để hub ghi nhận.</li>
-            <li>Giá, ưu đãi, ngày giờ: Claude chỉ lấy từ "Thông tin đã chốt".</li>
-            <li>Đọc số liệu qua trình duyệt: chỉ trang thống kê của chính các kênh trên, tối đa 1 lần/kênh/ngày, không nhập mật khẩu.</li>
-            <li>Xóa là vào thùng rác 30 ngày, khôi phục được ở Cài đặt.</li>
-          </ul>
-        </div>
+    <div class="card" style="margin-top:16px">
+      <div class="row" style="margin-bottom:8px"><h3 class="auto" style="margin:0">Thông tin & quy tắc thương hiệu</h3><span></span>
+        <button class="b sm auto mgr" id="kHist">Phiên bản cũ</button><button class="b sm auto mgr" id="kEdit">Sửa</button></div>
+      <div class="small mute" id="kFile" style="margin-bottom:8px"></div>
+      <div id="kVersions" class="hidden res" style="margin-bottom:10px"></div>
+      <div id="kView" class="md"></div>
+      <div id="kEditBox" class="hidden">
+        <textarea id="kText" style="min-height:460px;font-family:ui-monospace,Consolas,monospace;font-size:13px"></textarea>
+        <div class="row" style="margin-top:10px"><button class="b p auto" id="kSave">Lưu</button><button class="b auto" id="kCancel">Hủy</button>
+          <span class="small mute">Dùng dấu # cho tiêu đề, dấu - cho từng ý.</span></div>
       </div>
     </div>
   </section>
@@ -1616,12 +1593,6 @@ async function loadProject(){
   $('#kFile').innerHTML = `Lưu ở <code>${esc(kn.knowledge_file)}</code> · Claude đọc phần này trước khi lên kế hoạch và viết nội dung.${isMgr()?'':' Chỉ quản lý được sửa.'}`;
   $('#kView').innerHTML = kn.knowledge.trim() ? md(kn.knowledge) : '<div class="alert">Chưa có thông tin thương hiệu. Claude sẽ chỉ viết khung và đánh dấu [cần thông tin]. Quản lý bấm "Sửa" để điền.</div>';
   $('#kView').classList.remove('hidden'); $('#kEditBox').classList.add('hidden'); $('#kVersions').classList.add('hidden');
-  $('#pjFacts').innerHTML = kn.facts.length ? '<table>' + kn.facts.map(f => `<tr><td><b>${esc(f.label)}</b><br><span class="small">${esc(f.value)}</span></td>
-      <td class="small">${f.valid_from?'từ '+fmtDay(f.valid_from):''} ${f.valid_to?'đến '+fmtDay(f.valid_to):'không hạn'}<br>${f.expired?chip('x',{x:'Hết hạn'},'error'):f.not_started?chip('x',{x:'Chưa hiệu lực'},'pending'):chip('x',{x:'Đang hiệu lực'},'done')}</td>
-      <td class="small mute">${esc(f.confirmed_by||'')}</td><td><button class="b sm danger" onclick="delFact(${f.id})">×</button></td></tr>`).join('') + '</table>' : '<span class="small mute">Chưa có.</span>';
-  $('#pjPeople').innerHTML = MEMBERS.length ? '<table><tr><th>Tên</th><th>Kỹ năng</th><th>Đang mở</th><th>Quá hạn</th><th>Xong</th></tr>' +
-    MEMBERS.map(m => `<tr><td>${esc(m.name)}${m.role==='manager'?' '+chip('m',{m:'Quản lý'},'claude'):''}</td><td class="small">${esc(m.skills||'')}</td><td>${m.open}</td><td style="color:${m.late?'var(--bad)':'inherit'}">${m.late}</td><td>${m.done}</td></tr>`).join('') + '</table>'
-    : '<span class="mute small">Chưa có thành viên nào cho dự án này.</span>';
 }
 const TEMPLATE = (name) => `# ${name}\n\n## Giới thiệu\n- \n\n## Kênh & tuyến nội dung\n- \n\n## Giọng văn\n- \n\n## Quy tắc nội dung\n- \n\n## Mục tiêu hiện tại\n- \n\n## Điều cần tránh\n- Không tự đưa giá, khuyến mãi khi chưa được duyệt.\n`;
 $('#kEdit').onclick = () => { $('#kText').value = KN?.knowledge || TEMPLATE(B().name || ''); $('#kView').classList.add('hidden'); $('#kEditBox').classList.remove('hidden'); $('#kText').focus(); };
@@ -1631,7 +1602,7 @@ $('#kHist').onclick = async () => { const v = await api(`/api/brands/${BRAND}/kn
   box.innerHTML = v.length ? '<b class="small">Phiên bản trước:</b>' + v.map(x => `<div class="row small"><span>${fmtTs(x.saved_at)} · ${esc(x.saved_by||'')}</span><button class="b sm auto" onclick="loadVersion(${x.id})">Mở vào trình sửa</button></div>`).join('') : '<span class="small mute">Chưa có phiên bản cũ.</span>';
   box.classList.toggle('hidden'); };
 async function loadVersion(vid){ const v = await api(`/api/knowledge_versions/${vid}`); $('#kText').value = v.content; $('#kView').classList.add('hidden'); $('#kEditBox').classList.remove('hidden'); toast('Đã mở bản cũ. Bấm Lưu để khôi phục.'); }
-$('#fAdd').onclick = async () => { try { await api('/api/facts', J('POST', {brand_id: BRAND, label: $('#fLabel').value, value: $('#fValue').value, valid_from: $('#fFrom').value || null, valid_to: $('#fTo').value || null}));
+if ($('#fAdd')) $('#fAdd').onclick = async () => { try { await api('/api/facts', J('POST', {brand_id: BRAND, label: $('#fLabel').value, value: $('#fValue').value, valid_from: $('#fFrom').value || null, valid_to: $('#fTo').value || null}));
   ['#fLabel','#fValue','#fFrom','#fTo'].forEach(s => $(s).value=''); loadProject(); } catch(e){ toast(e.message); } };
 async function delFact(id){ if (!confirm('Xóa thông tin này?')) return; await api(`/api/facts/${id}`, {method:'DELETE'}); loadProject(); }
 
