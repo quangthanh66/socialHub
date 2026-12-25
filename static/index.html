@@ -505,8 +505,7 @@
 
   <!-- THÔNG TIN DỰ ÁN -->
   <section id="tab-project" class="hidden">
-    <div class="grid g4" id="pjKpis"></div>
-    <div class="card" style="margin-top:16px">
+    <div class="card">
       <div class="row" style="align-items:center;margin-bottom:8px"><h3 class="auto" style="margin:0">📋 B1–B2: Đặc tả dự án & Bộ nhớ Context AI</h3><span></span>
         <button class="b sm auto mgr" onclick="pickProjectFile()">📦 Import dự án (.zip / .rar)</button>
       </div>
@@ -1606,9 +1605,6 @@ async function loadProject(){
   CREDS = Object.fromEntries(cr.map(c => [c.account_key, c]));
   KN = kn;
   const fol = Object.fromEntries(ov.followers.map(f => [f.account_key, f]));
-  const totalF = ov.followers.reduce((a, f) => a + (f.value||0), 0);
-  $('#pjKpis').innerHTML = kcard(b.accounts.length, 'Kênh', 'violet', 'grid') + kcard(num(totalF), 'Tổng follower', 'pink', 'heart')
-    + kcard(CAMPS.filter(c => c.status==='active').length, 'Chiến dịch đang chạy', 'cyan', 'flag') + kcard(MEMBERS.length, 'Thành viên', 'green', 'users');
   $('#pjAccounts').innerHTML = '<table><tr><th>Kênh</th><th>Tên / handle</th><th>Mã kênh</th><th>Cách lấy số liệu</th><th>Follower</th><th>Cấu hình B3</th><th>Đăng nhập</th></tr>' +
     b.accounts.map(a => { const f = fol[a.account_key];
       return `<tr><td><div style="display:flex;gap:8px;align-items:center">${dot(a.account_key)}${esc(PL[a.platform]||a.platform)}</div></td>
