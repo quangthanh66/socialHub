@@ -209,6 +209,10 @@
   .av-card img { width:100%; height:110px; object-fit:cover; border-radius:7px; display:block; }
   .exec-ai { background:var(--violet-soft); color:var(--violet-ink); }
   .exec-hm { background:var(--blue-soft); color:var(--blue-ink); }
+  .subtabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; padding:5px; background:var(--glass); border:1px solid var(--line); border-radius:12px; }
+  .subtabs button { border:1px solid transparent; background:transparent; color:var(--mute); padding:7px 14px; border-radius:9px; font-size:13px; font-weight:500; cursor:pointer; transition:.15s; flex:0 0 auto; width:auto; }
+  .subtabs button:hover { color:var(--ink); background:var(--glass2); }
+  .subtabs button.on { background:var(--acc); color:var(--acc-ink); font-weight:600; }
   .ask { background:linear-gradient(135deg,#fff0f6,#fff7ec); border:1px solid #f9cfe0; border-radius:12px; padding:12px 14px; margin-top:12px; }
   .ask > b { color:#c2185b; } .ask > b::before { content:"❓ "; }
   .ask textarea { min-height:70px; margin-top:8px; background:#fff; }
@@ -441,18 +445,29 @@
   <!-- LỊCH -->
   <section id="tab-contents" class="hidden">
     <div id="calBusy" class="alert info hidden" style="margin-bottom:12px"></div>
-    <div class="card" style="margin-bottom:16px"><h3>✨ AI đọc kênh, phân tích & gợi ý lịch (1–4 tuần)</h3><div id="pjAI"><span class="mute small">Đang tải…</span></div></div>
-    <div class="row" style="margin-bottom:12px">
-      <button class="b p auto" id="xNew">+ Thêm bài</button>
-      <button class="b auto" id="wPrev">← Tuần trước</button>
-      <button class="b auto" id="wNow">Tuần này</button>
-      <button class="b auto" id="wNext">Tuần sau →</button>
-      <b id="wLabel" class="auto"></b>
-      <select id="xFilterAcc" class="accSel auto"></select>
-      <span></span>
+    <div class="subtabs" data-group="cal">
+      <button type="button" class="on" data-pane="week" onclick="switchSubTab('cal','week')">📅 Lịch tuần</button>
+      <button type="button" data-pane="ai" onclick="switchSubTab('cal','ai')">✨ AI phân tích & gợi ý lịch</button>
+      <button type="button" data-pane="unscheduled" onclick="switchSubTab('cal','unscheduled')">📋 Chưa xếp lịch</button>
     </div>
-    <div class="week" id="week"></div>
-    <div class="card" style="margin-top:16px"><h3>Chưa xếp lịch</h3><div id="unscheduled"></div></div>
+    <div class="subpane" data-group="cal" data-pane="week">
+      <div class="row" style="margin-bottom:12px">
+        <button class="b p auto" id="xNew">+ Thêm bài</button>
+        <button class="b auto" id="wPrev">← Tuần trước</button>
+        <button class="b auto" id="wNow">Tuần này</button>
+        <button class="b auto" id="wNext">Tuần sau →</button>
+        <b id="wLabel" class="auto"></b>
+        <select id="xFilterAcc" class="accSel auto"></select>
+        <span></span>
+      </div>
+      <div class="week" id="week"></div>
+    </div>
+    <div class="subpane hidden" data-group="cal" data-pane="ai">
+      <div class="card"><h3>✨ AI đọc kênh, phân tích & gợi ý lịch (1–4 tuần)</h3><div id="pjAI"><span class="mute small">Đang tải…</span></div></div>
+    </div>
+    <div class="subpane hidden" data-group="cal" data-pane="unscheduled">
+      <div class="card"><h3>Chưa xếp lịch</h3><div id="unscheduled"></div></div>
+    </div>
   </section>
 
   <!-- SỐ LIỆU -->
@@ -482,49 +497,77 @@
   </section>
 
   <section id="tab-stats" class="hidden">
-    <div class="card" style="margin-bottom:16px"><h3>💡 B13–B14: Đề xuất cải tiến kênh (FB Group & AI nền tảng)</h3><div id="pjImps"><span class="mute small">Đang tải…</span></div></div>
-    <div class="card" style="margin-bottom:16px"><h3>🧠 Theo dõi bài đã đăng & Tự học cho lịch tuần sau</h3><div id="pjTrack"><span class="mute small">Đang tải…</span></div></div>
-    <div class="row" style="margin-bottom:12px">
-      <select id="rDays" class="auto"><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="90">90 ngày</option></select>
-      <select id="rMetric" class="auto"></select>
-      <button class="b auto mgr" id="apiJobBtn" onclick="runJob('stats').then(() => runJob('posts'))">Cập nhật số liệu từ API</button>
-      <span></span>
+    <div class="subtabs" data-group="stats">
+      <button type="button" class="on" data-pane="imps" onclick="switchSubTab('stats','imps')">💡 Cải tiến kênh (B13–B14)</button>
+      <button type="button" data-pane="track" onclick="switchSubTab('stats','track')">🧠 Theo dõi & Tự học</button>
+      <button type="button" data-pane="charts" onclick="switchSubTab('stats','charts')">📈 Biểu đồ & Số liệu kênh</button>
+      <button type="button" data-pane="formats" onclick="switchSubTab('stats','formats')">🎬 Định dạng & Từng bài</button>
     </div>
-    <div id="anomalies"></div>
-    <div class="card"><h3>Diễn biến theo kênh</h3><div class="chart-box"><canvas id="chartMetric"></canvas></div></div>
-    <div class="card" style="margin-top:16px"><h3>Chi tiết theo kênh <span class="small mute" id="repNote"></span></h3><div class="tw" id="reportTable"></div></div>
-    <div class="card" style="margin-top:16px"><h3>Hiệu quả theo định dạng <span class="small mute" id="fmtNote"></span></h3><div id="fmtBox"></div></div>
-    <div class="card" style="margin-top:16px"><h3>Claude phân tích format</h3><div id="fmtReport"></div></div>
-    <div class="card" style="margin-top:16px"><h3>Định dạng theo từng kênh</h3><div class="tw" id="fmtByAcc"></div></div>
-    <div class="card" style="margin-top:16px">
-      <h3>Từng bài <span class="small mute" id="postNote"></span></h3>
-      <div class="row" style="margin-bottom:10px"><select id="pAcc" class="auto"></select><select id="pFmt" class="auto"></select><span></span></div>
-      <div class="tw" id="postPerf"></div>
+    <div class="subpane" data-group="stats" data-pane="imps">
+      <div class="card"><h3>💡 B13–B14: Đề xuất cải tiến kênh (FB Group & AI nền tảng)</h3><div id="pjImps"><span class="mute small">Đang tải…</span></div></div>
+    </div>
+    <div class="subpane hidden" data-group="stats" data-pane="track">
+      <div class="card"><h3>🧠 Theo dõi bài đã đăng & Tự học cho lịch tuần sau</h3><div id="pjTrack"><span class="mute small">Đang tải…</span></div></div>
+    </div>
+    <div class="subpane hidden" data-group="stats" data-pane="charts">
+      <div class="row" style="margin-bottom:12px">
+        <select id="rDays" class="auto"><option value="7">7 ngày</option><option value="30">30 ngày</option><option value="90">90 ngày</option></select>
+        <select id="rMetric" class="auto"></select>
+        <button class="b auto mgr" id="apiJobBtn" onclick="runJob('stats').then(() => runJob('posts'))">Cập nhật số liệu từ API</button>
+        <span></span>
+      </div>
+      <div id="anomalies"></div>
+      <div class="card"><h3>Diễn biến theo kênh</h3><div class="chart-box"><canvas id="chartMetric"></canvas></div></div>
+      <div class="card" style="margin-top:16px"><h3>Chi tiết theo kênh <span class="small mute" id="repNote"></span></h3><div class="tw" id="reportTable"></div></div>
+    </div>
+    <div class="subpane hidden" data-group="stats" data-pane="formats">
+      <div class="card"><h3>Hiệu quả theo định dạng <span class="small mute" id="fmtNote"></span></h3><div id="fmtBox"></div></div>
+      <div class="card" style="margin-top:16px"><h3>Claude phân tích format</h3><div id="fmtReport"></div></div>
+      <div class="card" style="margin-top:16px"><h3>Định dạng theo từng kênh</h3><div class="tw" id="fmtByAcc"></div></div>
+      <div class="card" style="margin-top:16px">
+        <h3>Từng bài <span class="small mute" id="postNote"></span></h3>
+        <div class="row" style="margin-bottom:10px"><select id="pAcc" class="auto"></select><select id="pFmt" class="auto"></select><span></span></div>
+        <div class="tw" id="postPerf"></div>
+      </div>
     </div>
   </section>
 
   <!-- THÔNG TIN DỰ ÁN -->
   <section id="tab-project" class="hidden">
-    <div class="card">
-      <div class="row" style="align-items:center;margin-bottom:8px"><h3 class="auto" style="margin:0">📋 B1–B2: Đặc tả dự án & Bộ nhớ Context AI</h3><span></span>
-        <button class="b sm auto mgr" onclick="pickProjectFile()">📦 Import dự án (.zip / .rar)</button>
-      </div>
-      <div id="pjSpec"><span class="mute small">Đang tải…</span></div>
+    <div class="subtabs" data-group="proj">
+      <button type="button" class="on" data-pane="spec" onclick="switchSubTab('proj','spec')">📋 Đặc tả dự án (B1–B2)</button>
+      <button type="button" data-pane="channels" onclick="switchSubTab('proj','channels')">📺 Kênh & Cấu hình B3</button>
+      <button type="button" data-pane="files" onclick="switchSubTab('proj','files')">📁 Drive & Tài nguyên</button>
+      <button type="button" data-pane="knowledge" onclick="switchSubTab('proj','knowledge')">📖 Hồ sơ & Quy tắc</button>
     </div>
-    <div class="card" style="margin-top:16px"><h3>📁 Kho dự án trên Google Drive (của bạn)</h3><div id="pjGDrive"><span class="mute small">Đang tải…</span></div></div>
-    <div class="card" style="margin-top:16px"><h3>Tài khoản / kênh (bấm ⚙️ Cấu hình kênh B3 cho từng kênh)</h3><div class="tw" id="pjAccounts"></div></div>
-    <div class="card" style="margin-top:16px"><h3>🔗 Kết nối kênh (OAuth — chỉ đọc insight sâu)</h3><div id="pjOAuth"><span class="mute small">Đang tải…</span></div></div>
-    <div class="card" style="margin-top:16px"><h3>Tài nguyên dự án</h3><div id="pjFiles"></div></div>
-    <div class="card" style="margin-top:16px">
-      <div class="row" style="margin-bottom:8px"><h3 class="auto" style="margin:0">Thông tin & quy tắc thương hiệu</h3><span></span>
-        <button class="b sm auto mgr" id="kHist">Phiên bản cũ</button><button class="b sm auto mgr" id="kEdit">Sửa</button></div>
-      <div class="small mute" id="kFile" style="margin-bottom:8px"></div>
-      <div id="kVersions" class="hidden res" style="margin-bottom:10px"></div>
-      <div id="kView" class="md"></div>
-      <div id="kEditBox" class="hidden">
-        <textarea id="kText" style="min-height:460px;font-family:ui-monospace,Consolas,monospace;font-size:13px"></textarea>
-        <div class="row" style="margin-top:10px"><button class="b p auto" id="kSave">Lưu</button><button class="b auto" id="kCancel">Hủy</button>
-          <span class="small mute">Dùng dấu # cho tiêu đề, dấu - cho từng ý.</span></div>
+    <div class="subpane" data-group="proj" data-pane="spec">
+      <div class="card">
+        <div class="row" style="align-items:center;margin-bottom:8px"><h3 class="auto" style="margin:0">📋 B1–B2: Đặc tả dự án & Bộ nhớ Context AI</h3><span></span>
+          <button class="b sm auto mgr" onclick="pickProjectFile()">📦 Import dự án (.zip / .rar)</button>
+        </div>
+        <div id="pjSpec"><span class="mute small">Đang tải…</span></div>
+      </div>
+    </div>
+    <div class="subpane hidden" data-group="proj" data-pane="channels">
+      <div class="card"><h3>Tài khoản / kênh (bấm ⚙️ Cấu hình kênh B3 cho từng kênh)</h3><div class="tw" id="pjAccounts"></div></div>
+      <div class="card" style="margin-top:16px"><h3>🔗 Kết nối kênh (OAuth — chỉ đọc insight sâu)</h3><div id="pjOAuth"><span class="mute small">Đang tải…</span></div></div>
+    </div>
+    <div class="subpane hidden" data-group="proj" data-pane="files">
+      <div class="card"><h3>📁 Kho dự án trên Google Drive (của bạn)</h3><div id="pjGDrive"><span class="mute small">Đang tải…</span></div></div>
+      <div class="card" style="margin-top:16px"><h3>Tài nguyên dự án</h3><div id="pjFiles"></div></div>
+    </div>
+    <div class="subpane hidden" data-group="proj" data-pane="knowledge">
+      <div class="card">
+        <div class="row" style="margin-bottom:8px"><h3 class="auto" style="margin:0">Thông tin & quy tắc thương hiệu</h3><span></span>
+          <button class="b sm auto mgr" id="kHist">Phiên bản cũ</button><button class="b sm auto mgr" id="kEdit">Sửa</button></div>
+        <div class="small mute" id="kFile" style="margin-bottom:8px"></div>
+        <div id="kVersions" class="hidden res" style="margin-bottom:10px"></div>
+        <div id="kView" class="md"></div>
+        <div id="kEditBox" class="hidden">
+          <textarea id="kText" style="min-height:460px;font-family:ui-monospace,Consolas,monospace;font-size:13px"></textarea>
+          <div class="row" style="margin-top:10px"><button class="b p auto" id="kSave">Lưu</button><button class="b auto" id="kCancel">Hủy</button>
+            <span class="small mute">Dùng dấu # cho tiêu đề, dấu - cho từng ý.</span></div>
+        </div>
       </div>
     </div>
   </section>
@@ -775,6 +818,11 @@ let TAB = 'overview';
 const TAB_NAMES = {my:'Việc của tôi', agency:'Tổng hợp mọi dự án', overview:'Tổng quan', requests:'Claude CLI (nội bộ)', works:'3. Sản xuất AI (Bài & Video)', tasks:'Công việc (Kanban)',
   contents:'2. Phân tích & Lịch', stats:'4. Theo dõi & Tự học', project:'1. Dự án & Kênh', settings:'Gói, Credit & Cài đặt'};
 const GLOBAL_TABS = ['my', 'agency', 'settings'];
+function switchSubTab(group, pane){
+  document.querySelectorAll(`.subtabs[data-group="${group}"] button`).forEach(b => b.classList.toggle('on', b.dataset.pane === pane));
+  document.querySelectorAll(`.subpane[data-group="${group}"]`).forEach(p => p.classList.toggle('hidden', p.dataset.pane !== pane));
+  if (group === 'stats' && pane === 'charts') setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
+}
 function showTab(name){ if (!document.getElementById('tab-'+name)) name = 'overview';
   if (name !== 'agency') VIEW_ALL = false;
   TAB = name; history.replaceState(null, '', '#'+name);
