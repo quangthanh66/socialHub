@@ -178,14 +178,22 @@ def upload_path(uid):
     return p
 
 
+def _zip_reason(e):
+    if "password" in str(e).lower() or "encrypted" in str(e).lower():
+        return "File zip có đặt mật khẩu. Nén lại không mật khẩu rồi tải lên."
+    if isinstance(e, OSError):
+        return f"Không ghi được file ra ổ đĩa: {e.strerror or e}"
+    return "File zip hỏng hoặc dùng kiểu nén không hỗ trợ"
+
+
 def inspect(uid):
     """Đọc zip đã tải lên: file .md chính + tóm tắt nội dung. Chưa giải nén."""
     try:
         with zipfile.ZipFile(upload_path(uid)) as z:
             items = _entries(z)
             md_name, md_text = _pick_md(z, items)
-    except zipfile.BadZipFile:
-        raise ZipError("File không phải zip hợp lệ")
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError) as e:
+        raise ZipError(_zip_reason(e))
     folders = {}
     for i, n in items:
         top = n.split("/")[0] if "/" in n else "(thư mục gốc)"
@@ -230,8 +238,11 @@ def install(uid, bid, who):
             shutil.move(str(dest), str(old_dir / f"{bid}-{stamp}"))
         shutil.move(str(tmp), str(dest))
         os.replace(clean_zip, PROJ_DIR / f"{bid}.zip")
-    except Exception:
+    except Exception as e:
         shutil.rmtree(tmp, ignore_errors=True)
+        (PROJ_DIR / f"_tmp_{bid}.zip").unlink(missing_ok=True)
+        if isinstance(e, (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError)):
+            raise ZipError(_zip_reason(e))
         raise
     src.unlink(missing_ok=True)
     (UPLOAD_DIR / f"{uid}.json").unlink(missing_ok=True)
@@ -243,6 +254,8 @@ def install(uid, bid, who):
 
 
 def root(bid):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", bid or ""):          # chặn "..": không đọc ra ngoài thư mục dự án
+        raise FileNotFoundError(bid)
     return PROJ_DIR / bid
 
 
@@ -267,6 +280,7 @@ def safe_file(bid, rel):
 
 
 def zip_path(bid):
+    root(bid)
     p = PROJ_DIR / f"{bid}.zip"
     return p if p.exists() else None
 

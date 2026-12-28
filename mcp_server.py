@@ -434,14 +434,14 @@ def download_project_files(brand_id: str, folder: str = "") -> dict:
 
 @mcp.tool()
 def get_channel_profile(brand_id: str, account_key: str) -> dict:
-    """Đọc cấu hình chuyên sâu của 1 kênh (B3): link trend & từ khóa (B3.1), đối tượng thu hút đã xác nhận (B3.2),
-    và đường dẫn local_path các ảnh nhân vật đại diện kênh trên máy chủ (B3.3) để dựng ảnh/video."""
+    """Đọc cấu hình chuyên sâu của 1 kênh: link trend & từ khóa, đối tượng thu hút đã xác nhận,
+    và đường dẫn local_path các ảnh nhân vật đại diện kênh trên máy chủ để dựng ảnh/video."""
     return _req("GET", f"/api/brands/{brand_id}/channels/{account_key}/profile")
 
 
 @mcp.tool()
 def list_improvements(brand_id: str) -> list:
-    """Danh sách đề xuất cải tiến kênh (B13-B14): share/tham gia group FB cùng chủ đề, tối ưu kịch bản bằng AI nền tảng."""
+    """Danh sách đề xuất cải tiến kênh: share/tham gia group FB cùng chủ đề, tối ưu kịch bản bằng AI nền tảng."""
     return _req("GET", f"/api/brands/{brand_id}/improvements")
 
 

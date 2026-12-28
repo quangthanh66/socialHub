@@ -65,7 +65,18 @@ EDITABLE_PLATFORMS = ["facebook", "instagram", "tiktok", "youtube"]
 def slug(name):
     s = name.replace("đ", "d").replace("Đ", "D")
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
-    return re.sub(r"[^a-zA-Z0-9]+", "_", s).strip("_").lower()[:40] or "du_an"
+    s = re.sub(r"[^a-zA-Z0-9]+", "_", s).strip("_").lower()[:40] or "du_an"
+    # con, nul, com1... là tên thiết bị của Windows: mở file con.md sẽ treo cả server
+    return f"du_an_{s}" if re.fullmatch(r"con|prn|aux|nul|com\d|lpt\d|conin|conout|clock", s) else s
+
+
+def write_text_safe(path, text):
+    """Ghi file chữ an toàn: lỗi giữa chừng không làm trắng file cũ; ký tự hỏng thay bằng '?'."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes((text or "").encode("utf-8", "replace"))
+    os.replace(tmp, path)
 
 
 def read_accounts_raw():

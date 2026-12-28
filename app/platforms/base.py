@@ -2,7 +2,7 @@
 
 
 class PlatformError(Exception):
-    pass
+    code = None          # mã lỗi của nền tảng (nếu có)
 
 
 class Adapter:

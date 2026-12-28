@@ -19,7 +19,7 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import auth
+from . import auth, proc
 from .config import BASE_DIR, DATA_DIR, INTERNAL_MODE, PORT, get_brand
 from .db import execute, log, now_iso, one, query
 
@@ -48,8 +48,8 @@ def claude_path():
 
 def daily_status():
     since = datetime.now(timezone(timedelta(hours=7))).replace(hour=0, minute=0, second=0).astimezone(timezone.utc)
-    n = one("SELECT COUNT(*) n FROM requests WHERE status IN ('processing','need_info','done','error') AND updated_at >= ? "
-            "AND cost_usd IS NOT NULL", (since.replace(microsecond=0).isoformat(),))["n"]
+    # đếm từng LẦN CHẠY (thử lại, góp ý, xóa yêu cầu đều không làm mất lượt đã dùng)
+    n = one("SELECT COUNT(*) n FROM claude_runs WHERE started_at >= ?", (since.replace(microsecond=0).isoformat(),))["n"]
     return {"used": n, "limit": DAILY_LIMIT}
 
 
@@ -76,22 +76,22 @@ lịch... còn hiệu lực) và danh sách thành viên kèm kỹ năng.
   chỗ trống dạng [cần chốt: ...].
 - Nếu phần quy tắc thương hiệu còn trống: chỉ viết brief/khung caption, đánh dấu [cần thông tin thương hiệu].
 - Giao việc (assignee) CHỈ cho thành viên có trong danh sách, theo kỹ năng, cân khối lượng việc (list_members).
-  Khi tạo task (B5–B6), BẮT BUỘC phân loại rõ executor="ai" (việc AI làm: viết kịch bản, tạo ảnh/video, nghiên cứu
+  Khi tạo task, BẮT BUỘC phân loại rõ executor="ai" (việc AI làm: viết kịch bản, tạo ảnh/video, nghiên cứu
   trend, chạy đề xuất cải tiến) hoặc executor="human" (việc nhân sự làm: quay chụp, duyệt nội dung, đăng tay).
 - QUY CHUẨN DỰNG VIDEO (mặc định thời lượng 24 giây / video):
-  1) Chất liệu: lấy ảnh nhân vật đại diện của kênh (B3.3, đọc qua get_channel_profile) làm ảnh gốc → tạo ảnh tự nhiên
+  1) Chất liệu: lấy ảnh nhân vật đại diện của kênh (đọc qua get_channel_profile) làm ảnh gốc → tạo ảnh tự nhiên
      qua Higgfields hoặc tạo ảnh biến thể từ ảnh gốc qua ChatGPT; kịch bản 24s phân tích bằng Claude hoặc AI FB Reel
      (qua điều khiển trình duyệt máy chủ).
-  2) Luôn gửi Phiếu đề xuất (B7–B8) để nhân sự chốt kịch bản & chọn giọng đọc (Microsoft Edge miễn phí) trước khi dựng.
-  3) Dựng video (B9): ghép ảnh (Google Flow) + kịch bản 24s + giọng đọc đã chọn + ffmpeg → gắn video thành phẩm qua
-     attach_media để nhân sự kiểm duyệt ở B10 và xuất đầy đủ bảng thông tin (Caption, Hashtag, Cmt, CTA, Credit) ở B11.
+  2) Luôn gửi Phiếu đề xuất để nhân sự chốt kịch bản & chọn giọng đọc (Microsoft Edge miễn phí) trước khi dựng.
+  3) Dựng video: ghép ảnh (Google Flow) + kịch bản 24s + giọng đọc đã chọn + ffmpeg → gắn video thành phẩm qua
+     attach_media để nhân sự kiểm duyệt và xuất đầy đủ bảng thông tin (Caption, Hashtag, Cmt, CTA, Credit).
 - QUY TẮC NGHIỆP VỤ QUAN TRỌNG: Tab "Yêu cầu" trên UI CHỈ dùng để nhân viên gửi lệnh, KHÔNG hiển thị danh sách kết quả
   ở đó. Nhân viên sẽ xem TẤT CẢ task, kịch bản, đề xuất và video thành phẩm tại tab "2. Phân tích & Lịch".
   Vì vậy, với MỌI yêu cầu tạo nội dung/video/việc từ tab Yêu cầu:
   + BẮT BUỘC tạo hoặc cập nhật bài trong lịch (`create_content` / `update_content` với `planned_at` mặc định là hôm nay
     nếu không chỉ định ngày khác, điền đầy đủ `hook`, `script`, `caption`, `hashtags`, `cta`, `request_id={root}`).
   + Nếu có file video/audio thành phẩm, gắn thẳng vào `content_id` của bài đó qua `attach_media(..., content_id=...,
-    request_id={root})` để nhân viên bấm xem, duyệt (B10) và xuất thông tin (B11) ngay trong tab "2. Phân tích & Lịch".
+    request_id={root})` để nhân viên bấm xem, duyệt và xuất thông tin ngay trong tab "2. Phân tích & Lịch".
   + Với yêu cầu tạo/edit video: BƯỚC 1 hãy tạo bài ở trạng thái `drafting` kèm kịch bản 24s, giọng đọc đề xuất và ghi chú
     ước tính credit/đánh giá video nguồn trong `brief`/`caption` để nhân viên mở popup **Nội dung** tại tab "2. Phân tích
     & Lịch" chọn giọng Microsoft Edge, chỉnh sửa và bấm xác nhận xuất video.
@@ -235,6 +235,11 @@ def build_prompt(req, brand):
         body = KIND_PROMPTS["followup"].format(**f, root_text=r0.get("text", ""), root_result=(r0.get("result") or "")[:6000])
     else:
         body = KIND_PROMPTS.get(kind, KIND_PROMPTS["free"]).format(**f)
+    if kind != "followup":
+        have = _created_items(root)
+        if have:
+            body += ("\n\nLƯU Ý: lần chạy trước bị dừng giữa chừng và đã tạo các mục sau cho yêu cầu này. KHÔNG tạo trùng, "
+                     "hãy kiểm tra rồi cập nhật/bổ sung phần còn thiếu:\n" + "\n".join(have))
     qa = json.loads(req.get("qa") or "[]")
     if qa:
         body += "\n\nTRAO ĐỔI BỔ SUNG với người yêu cầu (đã trả lời câu hỏi của bạn):\n" + "\n".join(
@@ -243,10 +248,28 @@ def build_prompt(req, brand):
         from . import workflow
         wctx = workflow.channel_context_text(req["brand_id"])
         if wctx:
-            body += "\n\nBỘ NHỚ CONTEXT DỰ ÁN & CẤU HÌNH TỪNG KÊNH (B1–B3):\n" + wctx[:6000]
+            body += "\n\nBỘ NHỚ CONTEXT DỰ ÁN & CẤU HÌNH TỪNG KÊNH:\n" + wctx[:6000]
     except Exception:
         pass
     return head + "\n\n" + body
+
+
+def _created_items(root, since=None):
+    out = []
+    for t, name, label in (("campaigns", "name", "Chiến dịch"), ("contents", "title", "Bài"), ("tasks", "title", "Việc")):
+        for r in query(f"SELECT id, {name} title FROM {t} WHERE request_id=? AND deleted_at IS NULL"
+                       + (" AND created_at >= ?" if since else "") + " ORDER BY id LIMIT 40", (root, since) if since else (root,)):
+            out.append(f"- {label} #{r['id']}: {r['title']}")
+    return out
+
+
+def _fail(rid, message, **extra):
+    """Ghi lỗi, nhưng không đè lên kết quả Claude đã kịp ghi (done / hỏi lại / chờ xác nhận)."""
+    cur = one("SELECT status FROM requests WHERE id=?", (rid,))
+    if cur and cur["status"] in ("processing", "pending"):
+        _set(rid, "error", message, **extra)
+        return True
+    return False
 
 
 def _set(rid, status, result=None, **extra):
@@ -276,6 +299,7 @@ def process(rid):
         return _set(rid, "error", f"Đã dùng hết hạn mức {DAILY_LIMIT} lần chạy Claude hôm nay "
                                   f"(CLAUDE_DAILY_LIMIT trong .env). Bấm 'Thử lại' vào ngày mai.")
     _set(rid, "processing", "")
+    execute("INSERT INTO claude_runs(request_id, started_at) VALUES (?,?)", (rid, now_iso()))
     log("INFO", f"Claude bắt đầu xử lý yêu cầu #{rid} ({req['kind']})")
     root = req["parent_id"] or req["id"]
     token = auth.new_run_token(req["brand_id"], root)
@@ -286,31 +310,33 @@ def process(rid):
     if CLAUDE_ALLOW_LOCAL_TOOLS:
         # Chế độ nội bộ: cho phép Claude Core dùng đầy đủ công cụ local (Bash, Read/Write, MCP khác trên máy chủ)
         # kết hợp MCP SocialHub để tự động xử lý trọn gói & gắn video/báo cáo về UI.
-        cmd = [exe, "-p", build_prompt(req, brand), "--output-format", "json", "--no-session-persistence",
+        cmd = [exe, "-p", "--output-format", "json", "--no-session-persistence",
                "--mcp-config", str(_mcp_config()), "--dangerously-skip-permissions"]
         run_cwd = str(BASE_DIR)
     else:
-        cmd = [exe, "-p", build_prompt(req, brand), "--output-format", "json", "--no-session-persistence",
+        cmd = [exe, "-p", "--output-format", "json", "--no-session-persistence",
                "--strict-mcp-config", "--mcp-config", str(_mcp_config()),
                "--tools", "", "--allowedTools", "mcp__socialhub", "--permission-mode", "dontAsk"]
         run_cwd = str(DATA_DIR)
     if CLAUDE_MODEL:
         cmd += ["--model", CLAUDE_MODEL]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
-                           timeout=CLAUDE_TIMEOUT, cwd=run_cwd, stdin=subprocess.DEVNULL)
-        out = {}
+        p = proc.run(cmd, build_prompt(req, brand), timeout=CLAUDE_TIMEOUT, env=env, cwd=run_cwd)
         try:
             out = json.loads(p.stdout or "{}")
         except ValueError:
-            pass
+            out = {}
+        if not isinstance(out, dict):
+            out = {}
+        answer = out.get("result") if isinstance(out.get("result"), str) else ""
         cost = {"cost_usd": out.get("total_cost_usd") or 0, "duration_ms": out.get("duration_ms")}
         cur = one("SELECT status FROM requests WHERE id=?", (rid,))
         if cur and cur["status"] == "processing":          # Claude chưa gọi finish_request
-            if p.returncode == 0 and not out.get("is_error"):
-                _set(rid, "done", (out.get("result") or "Claude đã xử lý xong.").strip(), **cost)
+            if p.returncode == 0 and not out.get("is_error") and answer.strip():
+                _set(rid, "done", answer.strip(), **cost)
             else:
-                err = out.get("result") or (p.stderr or p.stdout or "").strip()[-1500:] or f"mã lỗi {p.returncode}"
+                err = answer or (p.stderr or p.stdout or "").strip()[-1500:] or (
+                    "Claude không trả về nội dung nào. Bấm Thử lại." if p.returncode == 0 else f"mã lỗi {p.returncode}")
                 _set(rid, "error", f"Claude Code báo lỗi: {err}", **cost)
         else:
             execute("UPDATE requests SET cost_usd=?, duration_ms=? WHERE id=?", (cost["cost_usd"], cost["duration_ms"], rid))
@@ -319,17 +345,17 @@ def process(rid):
         # Quy tắc nghiệp vụ: mọi kết quả từ tab Yêu cầu (không phải report/followup) phải hiện ở tab 2. Phân tích & Lịch.
         # Nếu Claude trả kết quả xong mà chưa tạo content/task nào, hệ thống tự tạo 1 bài trên lịch hôm nay để không bao giờ mất kết quả.
         cur_after = one("SELECT status, result, kind, requested_by FROM requests WHERE id=?", (rid,))
-        if (cur_after and cur_after["status"] == "done" and cur_after["kind"] in ("free", "video", "plan")
+        if (cur_after and cur_after["status"] == "done" and cur_after["kind"] in ("free", "video", "plan") and not req["preview"]
                 and n["contents"] == 0 and n["tasks"] == 0 and (cur_after["result"] or "").strip()):
             _auto_publish_result_to_calendar(req, root, cur_after["result"])
             n["contents"] = 1
         log("INFO", f"Yêu cầu #{rid} xong: {n['tasks']} việc, {n['contents']} bài, {n['campaigns']} chiến dịch "
                     f"(~${cost['cost_usd']:.3f})")
     except subprocess.TimeoutExpired:
-        _set(rid, "error", f"Quá {CLAUDE_TIMEOUT // 60} phút chưa xong, đã dừng. Các mục đã tạo vẫn được giữ.", cost_usd=0)
+        _fail(rid, f"Quá {CLAUDE_TIMEOUT // 60} phút chưa xong, đã dừng. Các mục đã tạo vẫn được giữ.", cost_usd=0)
         log("ERROR", f"Yêu cầu #{rid}: quá thời gian")
     except Exception as e:
-        _set(rid, "error", f"Không chạy được Claude Code: {e}")
+        _fail(rid, f"Không chạy được Claude Code: {e}")
         log("ERROR", f"Yêu cầu #{rid}: {e}")
     finally:
         auth.drop_run_token(token)
@@ -393,7 +419,13 @@ def start():
         return
     _started = True
     threading.Thread(target=_worker, daemon=True, name="claude-runner").start()
-    execute("UPDATE requests SET status='pending' WHERE status='processing'")
+    for r in query("SELECT id, parent_id, updated_at FROM requests WHERE status='processing'"):
+        made = _created_items(r["parent_id"] or r["id"], since=r["updated_at"])
+        if made:      # đã tạo mục dở dang: chạy lại từ đầu sẽ tạo trùng -> để người dùng quyết định
+            _set(r["id"], "error", f"Máy chủ khởi động lại khi Claude đang làm; đã tạo {len(made)} mục (vẫn giữ). "
+                                   "Kiểm tra rồi bấm Thử lại để làm tiếp phần còn thiếu.")
+        else:
+            _set(r["id"], "pending")
     if claude_path():
         for r in query("SELECT id FROM requests WHERE status='pending' ORDER BY id"):
             enqueue(r["id"])

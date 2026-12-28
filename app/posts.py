@@ -8,6 +8,7 @@ Nguồn bài:
 import csv
 import hashlib
 import io
+import math
 import re
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
@@ -55,11 +56,68 @@ def to_vn(ts):
         return None
 
 
+_YT_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|live/|embed/|v/)|youtu\.be/)([A-Za-z0-9_-]{5,20})", re.I)
+
+
 def _norm_url(u):
-    u = (u or "").strip().lower()
-    u = re.sub(r"^https?://", "", u)
-    u = re.sub(r"^(www|m|web|vt|vm)\.", "", u)
-    return u.split("?")[0].split("#")[0].rstrip("/")
+    """Link bài ở dạng chuẩn để so trùng. Mã bài nằm trong tham số (?v=, ?story_fbid=, ?fbid=) phải giữ lại,
+    nếu không các video/bài khác nhau bị gộp làm một."""
+    u = re.sub(r"^https?://", "", (u or "").strip(), flags=re.I).split("#")[0]
+    m = _YT_ID.search(u)
+    if m:
+        return "youtube.com/watch?v=" + m.group(1)
+    path, _, qs = u.partition("?")
+    host, _, rest = path.partition("/")
+    host = re.sub(r"^(www|m|web|vt|vm)\.", "", host.lower())
+    rest = rest.rstrip("/")
+    if host in ("facebook.com", "fb.com", "fb.watch"):
+        q = dict(x.split("=", 1) for x in qs.split("&") if "=" in x)
+        keep = [f"{k}={q[k]}" for k in ("v", "story_fbid", "fbid") if q.get(k)]
+        if q.get("story_fbid") and q.get("id"):
+            keep.append("id=" + q["id"])
+        if host != "fb.watch" and "pfbid" not in rest:
+            rest = rest.lower()
+        return f"{host}/{rest}".rstrip("/") + ("?" + "&".join(keep) if keep else "")
+    if host == "tiktok.com" and ("/video/" in rest or "/photo/" in rest):
+        rest = rest.lower()
+    return f"{host}/{rest}".rstrip("/")
+
+
+def _id_tail(ext_id):
+    """Phần mã bài để dò trong link; chỉ dùng cho mã thật của nền tảng, không dùng khi ext_id là link."""
+    ext_id = str(ext_id or "")
+    if "/" in ext_id or ext_id.startswith("f:"):
+        return ""
+    tail = ext_id.split("_")[-1] if re.fullmatch(r"\d+(_\d+)+", ext_id) else ext_id
+    return tail if len(tail) >= 6 else ""
+
+
+def same_post(url_a, url_b, ext_id=""):
+    a, b, tail = _norm_url(url_a), _norm_url(url_b), _id_tail(ext_id)
+    return bool(b and (a == b or (tail and re.search(rf"(?<![A-Za-z0-9]){re.escape(tail)}(?![A-Za-z0-9])", b))))
+
+
+def _find_existing(account_key, ext, url):
+    old = one("SELECT * FROM posts WHERE account_key=? AND ext_id=?", (account_key, ext))
+    if old or not url:
+        return old
+    nu = _norm_url(url)          # cùng link nhưng nguồn khác (đọc trình duyệt rồi import file) => vẫn là 1 bài
+    last = re.split(r"[/=]", nu)[-1]
+    if len(last) < 4:
+        return None
+    for r in query("SELECT * FROM posts WHERE account_key=? AND url IS NOT NULL AND instr(lower(url), ?) > 0",
+                   (account_key, last.lower())):
+        if _norm_url(r["url"]) == nu:
+            return r
+    return None
+
+
+def _fin(v):
+    """Số hợp lệ (hữu hạn, không âm) hoặc None."""
+    if v is None:
+        return None
+    v = float(v)
+    return v if math.isfinite(v) and v >= 0 else None
 
 
 # ---------------------------------------------------------------- lưu bài
@@ -70,8 +128,8 @@ def upsert(account_key, brand_id, platform, p, source):
     ext = str(p.get("ext_id") or p.get("url") or "").strip()
     if not ext:
         return None
-    old = one("SELECT * FROM posts WHERE account_key=? AND ext_id=?", (account_key, ext))
-    vals = {m: p.get(m) for m in METRICS}
+    old = _find_existing(account_key, ext, p.get("url"))
+    vals = {m: _fin(p.get(m)) for m in METRICS}
     title = (p.get("title") or "").strip().replace("\n", " ")[:300] or None
     fmt = p.get("format") if p.get("format") in FORMATS else None
     if old:
@@ -110,11 +168,9 @@ def _link_content(pid):
     p = one("SELECT * FROM posts WHERE id=?", (pid,))
     cid = p["content_id"]
     if not cid and p["url"]:
-        nu, tail = _norm_url(p["url"]), p["ext_id"].split("_")[-1]
         for c in query("SELECT id, post_url FROM contents WHERE deleted_at IS NULL AND account_key=? AND post_url IS NOT NULL "
                        "AND post_url != ''", (p["account_key"],)):
-            cu = _norm_url(c["post_url"])
-            if cu == nu or (len(tail) >= 6 and tail in cu):
+            if same_post(p["url"], c["post_url"], p["ext_id"]):
                 cid = c["id"]
                 execute("UPDATE posts SET content_id=? WHERE id=?", (cid, pid))
                 break
@@ -180,10 +236,11 @@ def rows(brand_ids, since, until=None, account_key=None):
     a = query("SELECT 'post' kind, id, account_key, brand_id, url, published_at, title, format, views, reach, likes, "
               "comments, shares, saves, source, content_id FROM posts WHERE published_at >= ?" + flt("brand_id", p1), p1)
     p2 = [since]
-    sub = flt("brand_id", p2).replace("published_at", "planned_at")
-    b = query("SELECT 'content' kind, id, account_key, brand_id, post_url url, planned_at published_at, title, format, "
+    posted = "COALESCE(posted_at, planned_at)"          # bài đăng trễ: tính theo ngày đăng thật, không theo lịch
+    sub = flt("brand_id", p2).replace("published_at", posted)
+    b = query(f"SELECT 'content' kind, id, account_key, brand_id, post_url url, {posted} published_at, title, format, "
               "views, reach, likes, comments, shares, saves, stats_source source, id content_id FROM contents "
-              "WHERE deleted_at IS NULL AND status='posted' AND stats_at IS NOT NULL AND planned_at >= ?" + sub +
+              f"WHERE deleted_at IS NULL AND status='posted' AND stats_at IS NOT NULL AND {posted} >= ?" + sub +
               " AND id NOT IN (SELECT content_id FROM posts WHERE content_id IS NOT NULL)", p2)
     out = a + b
     for r in out:
@@ -197,11 +254,12 @@ def _agg(items):
     n = len(items)
     if not n:
         return None
-    views = [r["views"] if r["views"] is not None else r["reach"] for r in items]
-    views = [v for v in views if v is not None]
+    seen = [(r["views"] if r["views"] is not None else r["reach"], r["engagement"]) for r in items]
+    seen = [x for x in seen if x[0] is not None]
+    views = [v for v, _ in seen]
     eng = sum(r["engagement"] for r in items)
     return {"n": n, "avg_views": sum(views) / len(views) if views else None, "avg_engagement": eng / n,
-            "engagement_rate": eng / sum(views) if views and sum(views) else None}
+            "engagement_rate": sum(e for _, e in seen) / sum(views) if views and sum(views) else None}
 
 
 def _trend(cur, prev):
@@ -216,8 +274,9 @@ def _trend(cur, prev):
 
 def summary(brand_ids, days=30):
     t = datetime.now(VN)
-    since = (t - timedelta(days=days)).strftime("%Y-%m-%dT00:00")
-    prev_since = (t - timedelta(days=2 * days)).strftime("%Y-%m-%dT00:00")
+    # kỳ này = đúng `days` ngày gồm cả hôm nay; kỳ trước = `days` ngày liền trước
+    since = (t - timedelta(days=days - 1)).strftime("%Y-%m-%dT00:00")
+    prev_since = (t - timedelta(days=2 * days - 1)).strftime("%Y-%m-%dT00:00")
     allr = rows(brand_ids, prev_since)
     cur = [r for r in allr if r["published_at"] >= since]
     prev = [r for r in allr if r["published_at"] < since]
@@ -267,16 +326,16 @@ ALIASES = {
     "title": ["title", "video_title", "caption", "description", "tieu_de", "noi_dung", "mo_ta", "ten_video", "ten_bai"],
     "published_at": ["date", "post_time", "posted_on", "publish_time", "published", "create_time", "video_create_time",
                      "time", "ngay_dang", "thoi_gian_dang", "ngay", "thoi_gian", "date_posted", "posted_date"],
-    "views": ["views", "video_views", "total_views", "plays", "luot_xem", "tong_luot_xem", "video_view"],
+    "views": ["views", "video_views", "total_views", "plays", "luot_xem", "tong_luot_xem", "video_view", "so_luot_xem"],
     "reach": ["reach", "tiep_can", "luot_tiep_can", "unique_viewers", "nguoi_xem"],
-    "likes": ["likes", "total_likes", "luot_thich", "tong_luot_thich", "reactions", "like"],
+    "likes": ["likes", "total_likes", "luot_thich", "thich", "so_luot_thich", "tong_luot_thich", "reactions", "like"],
     "comments": ["comments", "total_comments", "binh_luan", "luot_binh_luan", "comment"],
     "shares": ["shares", "total_shares", "chia_se", "luot_chia_se", "share"],
     "saves": ["saves", "saved", "favorites", "add_to_favorites", "total_favorites", "luu", "luot_luu", "yeu_thich"],
     "format": ["format", "dinh_dang", "loai", "loai_bai", "type", "post_type"],
 }
 _FORMAT_WORDS = {"video_ngan": ["reel", "short", "video_ngan", "tiktok"], "carousel": ["carousel", "album", "photo_mode", "anh_cuon"],
-                 "live": ["live"], "story": ["story", "tin"], "anh": ["anh", "photo", "image"], "video": ["video"],
+                 "live": ["live"], "story": ["story", "stories"], "anh": ["anh", "photo", "image"], "video": ["video"],
                  "chu": ["chu", "text", "status"], "link": ["link"]}
 
 
@@ -292,8 +351,10 @@ def _guess_format(v):
         return None
     if k in FORMATS:
         return k
+    if k == "tin":
+        return "story"
     for f, words in _FORMAT_WORDS.items():
-        if any(w in k for w in words):
+        if any((w in k.split("_")) if len(w) <= 4 else (w in k) for w in words):
             return f
     return None
 
@@ -302,16 +363,20 @@ def _num(v):
     if v is None:
         return None
     if isinstance(v, (int, float)):
-        return float(v)
+        return _fin(v)
     s = str(v).strip().replace(" ", "").replace(" ", "")
     if not s or s in ("-", "--"):
         return None
-    m = re.fullmatch(r"([\d.,]+)\s*([kKmM]?)", s)
+    m = re.fullmatch(r"([\d.,]+)\s*(k|n|nghìn|ngàn|m|tr|triệu|b|tỷ)?", s.lower())
     if not m:
         return None
-    n, mul = m.group(1), {"k": 1e3, "m": 1e6}.get(m.group(2).lower(), 1)
-    if re.fullmatch(r"\d{1,3}([.,]\d{3})+", n):          # 12.345 / 12,345 = hàng nghìn
+    n, mul = m.group(1), {"k": 1e3, "n": 1e3, "nghìn": 1e3, "ngàn": 1e3, "m": 1e6, "tr": 1e6, "triệu": 1e6, "b": 1e9, "tỷ": 1e9}.get(m.group(2) or "", 1)
+    if mul == 1 and not n.startswith("0") and re.fullmatch(r"\d{1,3}([.,]\d{3})+", n):     # 12.345 / 12,345 = hàng nghìn
         n = re.sub(r"[.,]", "", n)
+    elif re.fullmatch(r"\d{1,3}(,\d{3})+\.\d+", n):      # 1,234.5
+        n = n.replace(",", "")
+    elif re.fullmatch(r"\d{1,3}(\.\d{3})+,\d+", n):      # 1.234,5
+        n = n.replace(".", "").replace(",", ".")
     else:
         n = n.replace(",", ".")
     try:
@@ -320,7 +385,18 @@ def _num(v):
         return None
 
 
-def _date(v):
+def day_first(values):
+    """Ngày dạng a/b/2026 trong CẢ cột: có số > 12 ở vị trí nào thì biết đó là ngày. Không rõ => kiểu Việt Nam."""
+    for v in values:
+        m = re.match(r"\s*(\d{1,2})[/-](\d{1,2})[/-]\d{4}", str(v or ""))
+        if m and int(m.group(2)) > 12:
+            return False
+        if m and int(m.group(1)) > 12:
+            return True
+    return True
+
+
+def _date(v, dayfirst=True):
     if v is None or v == "":
         return None
     if isinstance(v, datetime):
@@ -328,13 +404,42 @@ def _date(v):
     if isinstance(v, date):
         return v.isoformat() + "T00:00"
     s = str(v).strip()
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%d-%m-%Y",
-                "%m/%d/%Y %H:%M", "%m/%d/%Y", "%Y/%m/%d", "%b %d, %Y", "%d %b %Y", "%B %d, %Y"):
+    vn = ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%d-%m-%Y")
+    us = ("%m/%d/%Y %H:%M:%S", "%m/%d/%Y %H:%M", "%m/%d/%Y", "%m-%d-%Y")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", *((*vn, *us) if dayfirst else (*us, *vn)),
+                "%Y/%m/%d", "%b %d, %Y", "%d %b %Y", "%B %d, %Y"):
         try:
             return datetime.strptime(s, fmt).strftime("%Y-%m-%dT%H:%M")
         except ValueError:
             pass
+    m = re.fullmatch(r"(\d{1,2}) (?:tháng|thg) (\d{1,2})(?:,? (?:năm )?(\d{4}))?", s, re.I)
+    d = (int(m.group(1)), int(m.group(2)), m.group(3)) if m else None
+    if not d:                                       # "Dec 25" / "December 25" (TikTok Studio không ghi năm)
+        for fmt in ("%b %d %Y", "%B %d %Y"):
+            try:
+                x = datetime.strptime(s + " 2024", fmt)
+                d = (x.day, x.month, None)
+                break
+            except ValueError:
+                pass
+    if d:
+        today = datetime.now(VN).date()
+        try:
+            r = date(int(d[2] or today.year), d[1], d[0])
+            if not d[2] and r > today:
+                r = r.replace(year=today.year - 1)
+            return r.isoformat() + "T00:00"
+        except ValueError:
+            return None
     return to_vn(s)
+
+
+def csv_rows(text):
+    """Chỉ đoán dấu phân cách từ dòng tiêu đề (Sniffer hay đoán sai luật dấu nháy, làm lệch cột)."""
+    head = next((ln for ln in text.splitlines() if ln.strip()), "")
+    head = re.sub(r'"[^"]*"', "", head)
+    delim = max(",;\t", key=head.count)
+    return [r for r in csv.reader(io.StringIO(text), delimiter=delim) if any(c.strip() for c in r)]
 
 
 def read_table(raw, filename):
@@ -349,10 +454,9 @@ def read_table(raw, filename):
     else:
         text = raw.decode("utf-8-sig", errors="replace")
         try:
-            dialect = csv.Sniffer().sniff(text[:2000], delimiters=",;\t")
-        except csv.Error:
-            dialect = "excel"
-        data = list(csv.reader(io.StringIO(text), dialect=dialect))
+            data = csv_rows(text)
+        except csv.Error as e:
+            raise ValueError(f"File không phải CSV hợp lệ: {e}")
     if len(data) < 2:
         raise ValueError("File trống hoặc không có dòng dữ liệu")
     header = [str(h or "").strip() for h in data[0]]
@@ -372,7 +476,9 @@ def import_file(raw, filename, account_key, brand_id, platform, default_format=N
         raise ValueError("Không thấy cột lượt xem / lượt thích. Các cột trong file: " + ", ".join(header))
     if not any(f in col for f in ("url", "ext_id", "title")):
         raise ValueError("Cần ít nhất một cột link, mã video hoặc tiêu đề để phân biệt các bài. Các cột: " + ", ".join(header))
-    saved, skipped = 0, 0
+    saved, skipped, no_date = 0, 0, 0
+    dayfirst = day_first(r[col["published_at"]] for r in data if "published_at" in col and col["published_at"] < len(r))
+    limit = (datetime.now(VN) + timedelta(days=1)).strftime("%Y-%m-%d")
     for r in data:
         get = lambda f: r[col[f]] if f in col and col[f] < len(r) else None
         p = {m: _num(get(m)) for m in METRICS}
@@ -381,13 +487,19 @@ def import_file(raw, filename, account_key, brand_id, platform, default_format=N
             continue
         p["url"] = str(get("url") or "").strip() or None
         p["title"] = str(get("title") or "").strip() or None
-        p["published_at"] = _date(get("published_at"))
+        p["published_at"] = _date(get("published_at"), dayfirst)
+        if p["published_at"] and p["published_at"] >= limit:      # ngày ở tương lai = đọc sai
+            p["published_at"] = None
         p["format"] = _guess_format(get("format")) or default_format
-        p["ext_id"] = str(get("ext_id") or "").strip() or p["url"] or \
+        p["ext_id"] = str(get("ext_id") or "").strip() or _norm_url(p["url"]) or \
             "f:" + hashlib.md5(f"{p['published_at']}|{p['title']}".encode()).hexdigest()[:16]
-        if upsert(account_key, brand_id, platform, p, "csv"):
+        pid = upsert(account_key, brand_id, platform, p, "csv")
+        if pid:
             saved += 1
+            if not p["published_at"] and not (one("SELECT published_at FROM posts WHERE id=?", (pid,)) or {}).get("published_at"):
+                no_date += 1
     used = {f: header[i] for f, i in col.items()}
     ignored = [h for i, h in enumerate(header) if i not in col.values() and h]
     log("INFO", f"Import số liệu từng bài cho {account_key}: {saved} bài, bỏ qua {skipped} dòng")
-    return {"saved": saved, "skipped": skipped, "columns": used, "ignored": ignored}
+    return {"saved": saved, "skipped": skipped, "columns": used, "ignored": ignored, "no_date": no_date,
+            "warning": f"{no_date} bài không đọc được ngày đăng nên chưa hiện trong bảng (kiểm tra cột ngày)" if no_date else None}

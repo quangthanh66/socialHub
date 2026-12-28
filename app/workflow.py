@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from . import ai
-from .config import DATA_DIR, get_brand
+from .config import DATA_DIR, get_brand, write_text_safe
 from .db import execute, log, now_iso, one, query, tx
 
 AVATAR_DIR = DATA_DIR / "media" / "avatars"
@@ -115,13 +115,15 @@ def missing_spec_fields(spec, accounts=None):
     for key, label, req in SPEC_FIELDS:
         if req and not str(spec.get(key) or "").strip():
             miss.append({"field": key, "label": label})
-    if accounts is not None and not any(accounts.values()):
+    # kênh có trong danh sách là có, trừ khi ghi rõ {"on": False} (bảng kiểm tra lúc import liệt kê cả kênh chưa chọn)
+    has = any(a.get("on", True) if isinstance(a, dict) else True for a in (accounts or {}).values())
+    if accounts is not None and not has:
         miss.append({"field": "accounts", "label": "Hệ thống kênh mạng xã hội (ít nhất 1 kênh)"})
     return miss
 
 
 def parse_spec_from_markdown(text):
-    """Tách các trường đặc tả B1 từ file .md/.txt khi import .zip/.rar."""
+    """Tách các trường đặc tả từ file .md/.txt khi import .zip/.rar."""
     spec = empty_spec()
     if not text:
         return spec
@@ -136,11 +138,11 @@ def parse_spec_from_markdown(text):
                 return m2.group(1).strip()[:1000]
         return ""
 
-    spec["industry"] = _find_sec([r"ngành\s*hàng", r"lĩnh\s*vực", r"industry"])
+    spec["industry"] = _find_sec([r"ngành\s*(?:hàng|nghề)", r"lĩnh\s*vực", r"industry"])
     spec["target_customers"] = _find_sec([r"khách\s*hàng\s*mục\s*tiêu", r"đối\s*tượng\s*khách\s*hàng", r"khách\s*hàng", r"target"])
     spec["products"] = _find_sec([r"sản\s*phẩm(?:\s*/\s*dịch\s*vụ)?", r"dịch\s*vụ\s*kinh\s*doanh", r"products?"])
     spec["usp"] = _find_sec([r"điểm\s*khác\s*biệt", r"usp", r"lợi\s*thế", r"ưu\s*điểm"])
-    spec["brand_voice"] = _find_sec([r"giọng\s*điệu", r"quy\s*tắc", r"phong\s*cách", r"tone"])
+    spec["brand_voice"] = _find_sec([r"giọng\s*(?:văn|điệu)", r"quy\s*tắc", r"phong\s*cách", r"tone"])
     spec["extra_notes"] = text.strip()[:2500] if not any(spec[k] for k in ("industry", "target_customers", "products")) else ""
     return spec
 
@@ -179,18 +181,19 @@ def sync_spec_to_knowledge(brand_id):
     kp = b["knowledge_path"]
     kp.parent.mkdir(parents=True, exist_ok=True)
     cur_txt = kp.read_text(encoding="utf-8") if kp.exists() else f"# {b['name']}\n"
-    lines = ["<!-- B1_SPEC_START -->", "## Đặc tả dự án (B1)"]
+    lines = ["<!-- DAC_TA_BAT_DAU -->", "## Đặc tả dự án"]
     for key, label, _ in SPEC_FIELDS:
         val = (sp.get(key) or "").strip()
         if val:
             lines.append(f"- **{label}:** {val}")
-    lines.append("<!-- B1_SPEC_END -->")
+    lines.append("<!-- DAC_TA_KET_THUC -->")
     block = "\n".join(lines)
-    if "<!-- B1_SPEC_START -->" in cur_txt and "<!-- B1_SPEC_END -->" in cur_txt:
-        new_txt = re.sub(r"<!-- B1_SPEC_START -->[\s\S]*?<!-- B1_SPEC_END -->", lambda _: block, cur_txt)
+    old_block = r"<!-- (?:B1_SPEC_START|DAC_TA_BAT_DAU) -->[\s\S]*?<!-- (?:B1_SPEC_END|DAC_TA_KET_THUC) -->"
+    if re.search(old_block, cur_txt):
+        new_txt = re.sub(old_block, lambda _: block, cur_txt, count=1)
     else:
         new_txt = cur_txt.rstrip() + "\n\n" + block + "\n"
-    kp.write_text(new_txt, encoding="utf-8")
+    write_text_safe(kp, new_txt)
 
 
 def ai_fill_spec_fields(ws, uid, brand_name, current_spec, fields=None):
@@ -409,6 +412,10 @@ def avatar_path(rel_path):
     return p
 
 
+def _aslist(v):
+    return v if isinstance(v, list) else ([v] if v else [])
+
+
 def channel_context_text(brand_id, account_key=None):
     """Tạo đoạn ngữ cảnh đầy đủ từ B1 + B3 (gồm đường dẫn ảnh nhân vật trên máy chủ) để nạp cho Claude Core."""
     ensure_schema()
@@ -416,22 +423,22 @@ def channel_context_text(brand_id, account_key=None):
     sp = get_spec(brand_id)
     spec_lines = [f"- {lbl}: {sp[k]}" for k, lbl, _ in SPEC_FIELDS if (sp.get(k) or "").strip()]
     if spec_lines:
-        parts.append("## Đặc tả dự án (B1)\n" + "\n".join(spec_lines))
+        parts.append("## Đặc tả dự án\n" + "\n".join(spec_lines))
     profs = [get_channel_profile(brand_id, account_key)] if account_key else list_channel_profiles(brand_id)
     for pr in profs:
         if not (pr["trend_links"] or pr["trend_keywords"] or pr["audience"] or pr["avatars"]):
             continue
         lines = [f"### Kênh {pr['account_key']}"]
         if pr["trend_links"]:
-            lines.append("- Link trend/tham khảo (B3.1): " + "; ".join(f"{x['url']}" + (f" ({x['note']})" if x.get("note") else "") for x in pr["trend_links"][:10]))
+            lines.append("- Link trend/tham khảo: " + "; ".join(f"{x['url']}" + (f" ({x['note']})" if x.get("note") else "") for x in pr["trend_links"][:10]))
         if pr["trend_keywords"]:
             lines.append("- Từ khóa / ý tưởng trend: " + ", ".join(pr["trend_keywords"][:12]))
         if pr["audience"]:
             aud = pr["audience"]
             st = "ĐÃ XÁC NHẬN" if pr["audience_confirmed"] else "chưa xác nhận"
-            lines.append(f"- Đối tượng thu hút (B3.2 — {st}): độ tuổi {aud.get('age_range','')}, ngành nghề {', '.join(aud.get('occupations') or [])}, sở thích {', '.join(aud.get('interests') or [])}. {aud.get('summary','')}")
+            lines.append(f"- Đối tượng thu hút ({st}): độ tuổi {aud.get('age_range','')}, ngành nghề {', '.join(map(str, _aslist(aud.get('occupations'))))}, sở thích {', '.join(map(str, _aslist(aud.get('interests'))))}. {aud.get('summary','')}")
         if pr["avatars"]:
-            lines.append("- Ảnh nhân vật đại diện kênh (B3.3 — dùng làm ảnh gốc cho Higgfields/ChatGPT/Flow):")
+            lines.append("- Ảnh nhân vật đại diện kênh (dùng làm ảnh gốc cho Higgfields/ChatGPT/Flow):")
             for av in pr["avatars"][:10]:
                 lines.append(f"  + {av['filename']} -> local_path: {av.get('local_path','')} ({av.get('note','')})")
         parts.append("\n".join(lines))
@@ -482,7 +489,7 @@ def ai_propose_improvements(ws, uid, brand_id, who="AI"):
     prompt = (
         f"Bạn là chuyên gia tăng trưởng kênh mạng xã hội tại Việt Nam cho dự án: {b['name']}.\n"
         f"Các kênh hiện có: {chans}\n\n{ctx}\n\n"
-        "Hãy đề xuất 4-6 hành động CẢI TIẾN CỤ THỂ (B13) để nhân sự duyệt ở B14 rồi giao tool thực hiện bán tự động:\n"
+        "Hãy đề xuất 4-6 hành động CẢI TIẾN CỤ THỂ để nhân sự duyệt rồi giao tool thực hiện bán tự động:\n"
         "- Bắt buộc có ít nhất 1 đề xuất 'fb_group_join' (tìm & tham gia các group Facebook cùng chủ đề, giới hạn an toàn 2-3 group/ngày)\n"
         "- Bắt buộc có ít nhất 1 đề xuất 'fb_group_share' (share bài/video vào các group FB phù hợp kèm mẫu caption mềm không spam, giới hạn 2-3 lượt/ngày)\n"
         "- Bắt buộc có ít nhất 1 đề xuất 'platform_ai_script' (tận dụng AI của nền tảng FB Reel AI / TikTok kết hợp Claude để xây kịch bản 24s bắt trend)\n"

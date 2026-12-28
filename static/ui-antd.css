@@ -211,8 +211,8 @@ button.b.danger:hover, a.b.danger:hover {
 }
 
 /* ---------- Inputs & Forms ---------- */
-input, textarea, select {
-  background: #ffffff !important;
+input:not([type=checkbox]):not([type=radio]), textarea, select {
+  background-color: #ffffff !important;
   border: 1px solid #d9d9d9 !important;
   color: rgba(0, 0, 0, .88) !important;
   border-radius: 6px !important;
@@ -221,7 +221,12 @@ input::placeholder, textarea::placeholder { color: rgba(0, 0, 0, .35) !important
 input:focus, textarea:focus, select:focus {
   border-color: #1677ff !important;
   box-shadow: 0 0 0 2px rgba(22, 119, 255, .15) !important;
-  background: #ffffff !important;
+}
+input:not([type=checkbox]):not([type=radio]):focus, textarea:focus, select:focus { background-color: #ffffff !important; }
+input[type=checkbox] { background-color: #ffffff !important; border: 1px solid #8c8c8c !important; border-radius: 4px !important; }
+input[type=checkbox]:checked {
+  background: #1677ff center / 12px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") !important;
+  border-color: #1677ff !important;
 }
 select option { background: #ffffff !important; color: rgba(0, 0, 0, .88) !important; }
 label { color: rgba(0, 0, 0, .65) !important; }
@@ -331,3 +336,49 @@ table tr:hover td { background: #fafafa !important; }
 code { background: #f5f5f5 !important; border: 1px solid #e5e7eb !important; color: #c41d7f !important; }
 .fsbtn.ok { background: #f6ffed !important; border-color: #b7eb8f !important; color: #389e0d !important; }
 .fsbtn.no { background: #fafafa !important; border-color: #d9d9d9 !important; color: rgba(0, 0, 0, .55) !important; }
+
+/* ---------- Chữ còn sót màu trắng từ giao diện tối cũ ---------- */
+.alert b { color: inherit !important; }
+.alert a:not(.b) { color: #0958d9 !important; text-decoration-color: currentColor !important; }
+#channels .ch b { color: rgba(0, 0, 0, .85) !important; }
+#channels .ch span { color: rgba(0, 0, 0, .55) !important; }
+#channels .ch:hover { background: #f5f5f5 !important; }
+#projects .cnt, #projects button.on .cnt { color: rgba(0, 0, 0, .55) !important; }
+#tab-project .md :is(h1, h2, h3, h4) { color: rgba(0, 0, 0, .88) !important; }
+#tab-project .md li::marker { color: rgba(0, 0, 0, .45) !important; }
+#tab-project .md blockquote { color: rgba(0, 0, 0, .72) !important; border-left-color: #d9d9d9 !important; }
+.imp-note { background: #fffbe6 !important; border-color: #ffe58f !important; color: #874d00 !important; }
+
+/* ---------- Bố cục ---------- */
+.theme-panel:not(.on) { display: none !important; }   /* bảng ẩn vẫn đổ bóng ở mép phải */
+button.b.flowbtn { height: auto !important; min-height: 0; white-space: normal !important; line-height: 1.4; display: block; }
+@media (max-width: 900px) {
+  aside > details { flex: 0 0 auto; margin: 0 !important; }
+  aside > details[open] { display: flex; align-items: center; gap: 4px; }
+}
+
+/* mũi tên ô chọn & biểu tượng lịch: màu tối trên nền sáng */
+input, textarea, select { color-scheme: light !important; }
+select:not([multiple]) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000000a6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important; }
+input[type=date]::-webkit-calendar-picker-indicator,
+input[type=datetime-local]::-webkit-calendar-picker-indicator,
+input[type=time]::-webkit-calendar-picker-indicator { filter: none !important; }
+
+/* thanh trên: chữ phụ (vai trò) */
+#userBox, #userBox b { color: rgba(0, 0, 0, .85) !important; }
+#userBox .mute { color: rgba(0, 0, 0, .55) !important; }
+/* luồng trả lời của Claude */
+.flow i { color: rgba(0, 0, 0, .35) !important; }
+.flow .stp { background: #f5f5f5 !important; color: rgba(0, 0, 0, .65) !important; border-color: #e5e7eb !important; }
+.flow .stp.ok { background: #f6ffed !important; color: #389e0d !important; border-color: #b7eb8f !important; }
+.flow .stp.on { background: #e6f4ff !important; color: #0958d9 !important; border-color: #91caff !important; }
+.flow .stp.need { background: #fff0f6 !important; color: #c41d7f !important; border-color: #ffadd2 !important; }
+.qa .a, .qa .a b { color: #237804 !important; }
+/* chữ/link dài không có dấu cách không được kéo rộng trang */
+.rq, .rq :is(.txt, .pre, .md, .a), .item .t { overflow-wrap: anywhere; min-width: 0; }
+/* khung Claude hỏi lại / phiếu chờ xác nhận */
+.ask > b, .prop-box > b { color: #9e1068 !important; }
+.ask .md li::marker, .qa .md li::marker, .res.md li::marker { color: rgba(0, 0, 0, .55) !important; }
+/* thẻ số ở trang Giám sát: số trên, chữ dưới, không chồng nhau */
+.kpi:not(.card) { flex: 1 1 130px !important; min-width: 130px; flex-direction: column; align-items: flex-start !important; gap: 2px !important; padding: 10px 12px !important; }
+.kpi:not(.card) .v { font-size: 22px !important; line-height: 1.25; }

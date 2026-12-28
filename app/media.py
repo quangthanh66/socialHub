@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -406,8 +407,15 @@ def estimate_voice_seconds(text):
     return max(5, min(180, math.ceil(words / 2.6)))
 
 
+def _int(v):
+    try:
+        return int(float(v or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def normalize_config(kind, cfg, text=""):
-    c = dict(cfg or {})
+    c = {k: v for k, v in dict(cfg or {}).items() if isinstance(v, (str, int, float))}      # bỏ giá trị sai kiểu
     goal = c.get("goal") if c.get("goal") in GOALS else "auto"
     platform = c.get("platform") if c.get("platform") in PLATFORMS else "auto"
     ratio = PLATFORMS[platform]["ratio"]
@@ -420,10 +428,10 @@ def normalize_config(kind, cfg, text=""):
     use_logo = bool(c.get("use_logo", False))
     cta_text = str(c.get("cta_text") or "").strip()[:140]
     if kind == "voice":
-        dur = int(c.get("duration") or 0) or estimate_voice_seconds(text)
+        dur = _int(c.get("duration")) or estimate_voice_seconds(text)
         dur = max(5, min(180, dur))
     else:
-        dur = int(c.get("duration") or 24)
+        dur = _int(c.get("duration")) or 24
         if dur not in DURATIONS:
             dur = min(DURATIONS, key=lambda x: abs(x - dur))
     return {
@@ -809,9 +817,11 @@ def build_srt(scenes, total_duration, fallback_text=""):
     """Tạo nội dung phụ đề .srt từ danh sách cảnh hoặc lời đọc."""
     entries = []
     if scenes:
+        secs = [max(1.0, float(sc.get("seconds") or 4)) for sc in scenes]
+        k = float(total_duration) / sum(secs) if total_duration else 1.0      # khớp phụ đề với độ dài thật
         t = 0.0
-        for sc in scenes:
-            dur = max(1.0, float(sc.get("seconds") or 4))
+        for sc, sec in zip(scenes, secs):
+            dur = sec * k
             txt = (sc.get("on_screen_text") or sc.get("voiceover") or "").strip()
             if txt:
                 entries.append((t, t + dur, txt))
@@ -833,8 +843,35 @@ def _ff_escape_path(p):
     return s.replace(":", "\\:").replace("'", "\\'")
 
 
-def _ff_escape_text(t):
-    return (t or "").replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%")
+def _ff_run(cmd, timeout):
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def media_seconds(path):
+    """Độ dài thật của file âm thanh/video (giây), 0 nếu không đọc được."""
+    fp = ffprobe_path()
+    if not fp:
+        return 0.0
+    try:
+        r = _ff_run([fp, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)], 60)
+        v = float((r.stdout or "").strip() or 0)
+        return v if math.isfinite(v) and v > 0 else 0.0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
+
+
+MAX_TEMPO = 1.15          # đọc nhanh hơn mức này nghe không tự nhiên
+
+
+def fit_voice(voice_sec, duration):
+    """Lời đọc dài hơn video: đọc nhanh hơn một chút, vẫn dài thì kéo dài video. -> (tempo, độ dài video, cảnh báo)"""
+    if voice_sec <= duration + 0.3:
+        return 1.0, duration, ""
+    tempo = voice_sec / duration
+    if tempo <= MAX_TEMPO:
+        return round(tempo, 4), duration, f"Lời đọc dài {voice_sec:.0f}s nên đã đọc nhanh hơn {round((tempo - 1) * 100)}% cho vừa {duration}s."
+    new = math.ceil(voice_sec + 0.5)
+    return 1.0, new, f"Lời đọc dài {voice_sec:.0f}s nên video được kéo dài từ {duration}s thành {new}s. Muốn đúng {duration}s, hãy rút ngắn lời đọc."
 
 
 def _find_brand_logo(brand_id):
@@ -850,8 +887,8 @@ def _find_brand_logo(brand_id):
 
 
 def compose_video(clip_paths, voice_path, out_path, aspect_ratio, quality, duration,
-                  music="none", srt_path=None, logo_path=None, cta_text=""):
-    """Ghép các clip video + giọng đọc + nhạc nền + phụ đề + logo/CTA bằng ffmpeg."""
+                  music="none", srt_path=None, logo_path=None, cta_text="", voice_tempo=1.0):
+    """Ghép các clip video + giọng đọc + nhạc nền + phụ đề + logo/CTA bằng ffmpeg. Trả về danh sách cảnh báo."""
     ff = ffmpeg_path()
     if not ff:
         raise MediaError("Máy chủ chưa cài ffmpeg nên không ghép được video.")
@@ -868,7 +905,7 @@ def compose_video(clip_paths, voice_path, out_path, aspect_ratio, quality, durat
             nc = tmp_p / f"c{idx}.mp4"
             vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,format=yuv420p"
             cmd = [ff, "-y", "-i", str(cp), "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", str(nc)]
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            r = _ff_run(cmd, 300)
             if r.returncode != 0:
                 raise MediaError(f"ffmpeg lỗi chuẩn hóa clip {idx + 1}: {r.stderr[-250:]}")
             norm_clips.append(nc)
@@ -877,7 +914,7 @@ def compose_video(clip_paths, voice_path, out_path, aspect_ratio, quality, durat
         concat_txt.write_text("\n".join(f"file '{str(c).replace(chr(92), '/')}'" for c in norm_clips), encoding="utf-8")
         joined = tmp_p / "joined.mp4"
         cmd = [ff, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(joined)]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        r = _ff_run(cmd, 180)
         if r.returncode != 0:
             raise MediaError(f"ffmpeg lỗi ghép clip: {r.stderr[-250:]}")
 
@@ -932,23 +969,30 @@ def compose_video(clip_paths, voice_path, out_path, aspect_ratio, quality, durat
                 v_cur = "[vsub]"
                 v_filtered = True
             if with_cta and cta_text:
-                ct = _ff_escape_text(cta_text[:80])
+                # chữ đặt trong file riêng: dấu % ' : trong CTA không làm hỏng lệnh ffmpeg
+                fsize = max(24, w // 22)
+                cta_file = tmp_p / "cta.txt"
+                cta_file.write_bytes("\n".join(textwrap.wrap(cta_text[:140], max(16, int(w * 0.85 / (fsize * 0.55))))[:4]).encode("utf-8"))
                 t_start = max(0, dur - 4)
                 ffont = f"fontfile='{font_esc}':" if font_esc else ""
                 fc.append(
-                    f"{v_cur}drawtext={ffont}text='{ct}':fontcolor=white:fontsize={max(24, w // 22)}:"
+                    f"{v_cur}drawtext={ffont}textfile='{_ff_escape_path(cta_file)}':expansion=none:fontcolor=white:fontsize={fsize}:"
                     f"box=1:boxcolor=black@0.6:boxborderw=12:x=(w-text_w)/2:y=h-text_h-80:enable='gte(t,{t_start})'[vcta]"
                 )
                 v_cur = "[vcta]"
                 v_filtered = True
 
             a_map = None
+            tempo = f"atempo={voice_tempo}" if voice_tempo and voice_tempo > 1 else "anull"
             if audio_idx is not None and music_idx is not None:
+                # nhạc chạy tới hết video, không tắt theo lời đọc; normalize=0 để lời đọc không bị nhỏ đi
+                fc.append(f"[{audio_idx}:a]{tempo}[vo]")
                 fc.append(f"[{music_idx}:a]volume=0.14[mus]")
-                fc.append(f"[{audio_idx}:a][mus]amix=inputs=2:duration=first:dropout_transition=2[aout]")
+                fc.append("[vo][mus]amix=inputs=2:duration=longest:normalize=0[aout]")
                 a_map = "[aout]"
             elif audio_idx is not None:
-                a_map = f"{audio_idx}:a"
+                fc.append(f"[{audio_idx}:a]{tempo}[aout]")
+                a_map = "[aout]"
             elif music_idx is not None:
                 fc.append(f"[{music_idx}:a]volume=0.25[aout]")
                 a_map = "[aout]"
@@ -963,15 +1007,24 @@ def compose_video(clip_paths, voice_path, out_path, aspect_ratio, quality, durat
                 cmd_f += ["-an"]
             cmd_f += ["-t", str(dur), "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
                       "-movflags", "+faststart", str(out_path)]
-            return subprocess.run(cmd_f, capture_output=True, text=True, timeout=240)
+            return _ff_run(cmd_f, 900)
 
-        res = _run_final(with_subs=True, with_cta=True)
-        if res.returncode != 0 and (srt_path or cta_text):
-            # Fallback nếu máy thiếu font cho drawtext/subtitles
-            log("WARNING", f"ffmpeg subtitles/drawtext fallback: {res.stderr[-200:]}")
-            res = _run_final(with_subs=False, with_cta=False)
-        if res.returncode != 0:
+        warns = []
+        tries = [(True, True, "")]
+        if srt_path and cta_text:             # chỉ bỏ đúng phần bị lỗi, không bỏ cả hai
+            tries += [(True, False, "Không ghi được dòng kêu gọi (CTA) lên video."), (False, True, "Không ghi được phụ đề lên video.")]
+        if srt_path or cta_text:
+            tries += [(False, False, "Không ghi được phụ đề / dòng kêu gọi (CTA) lên video.")]
+        for subs, cta, warn in tries:
+            res = _run_final(with_subs=subs, with_cta=cta)
+            if res.returncode == 0:
+                if warn:
+                    warns.append(warn)
+                break
+            log("WARNING", f"ffmpeg lỗi (phụ đề={subs}, CTA={cta}): {res.stderr[-300:]}")
+        else:
             raise MediaError(f"ffmpeg lỗi xuất video: {res.stderr[-250:]}")
+        return warns
 
 
 # ---------- xây prompt cho Veo ----------
@@ -981,22 +1034,23 @@ def _build_scene_prompts(job, cfg, feedback=""):
     style_p = STYLES.get(cfg["style"], STYLES["auto"])["prompt"]
     goal_p = GOALS.get(cfg["goal"], "")
     dur = cfg["duration"]
-    # Veo mỗi clip tối đa ~8s: 15s -> 2 clip, 30s -> 4 clip, 60s -> 6 clip
-    target_clips = 2 if dur <= 15 else (4 if dur <= 30 else 6)
+    # Veo mỗi clip tối đa 8s: 15s -> 2 clip, 24s -> 3, 30s -> 4, 60s -> 8 (đủ độ dài, không phải lặp lại cảnh đầu)
+    target_clips = max(2, math.ceil(dur / 8))
     clip_sec = max(5, min(8, math.ceil(dur / target_clips)))
     prompts = []
     if scenes:
         # Gom cảnh vào target_clips đoạn
-        chunk = max(1, math.ceil(len(scenes) / target_clips))
-        for i in range(0, len(scenes), chunk):
-            group = scenes[i:i + chunk]
+        n = len(scenes)
+        for i in range(target_clips):
+            # nhiều cảnh hơn clip: gom đều; ít hơn: một cảnh quay nhiều góc
+            group = scenes[i * n // target_clips:max((i + 1) * n // target_clips, i * n // target_clips + 1)]
             vis = "; ".join((g.get("visual") or g.get("voiceover") or "").strip() for g in group if (g.get("visual") or g.get("voiceover")))
             p = f"Commercial short video scene. {vis}. Style: {style_p}. Goal: {goal_p}. No text overlays or watermarks."
+            if n < target_clips:
+                p += f" Camera angle variation {i + 1}."
             if feedback:
                 p += f" Revision notes: {feedback}."
             prompts.append((p, clip_sec))
-            if len(prompts) >= target_clips:
-                break
     if not prompts:
         base_desc = (job["script_text"] or job["title"])[:600]
         for i in range(target_clips):
@@ -1073,6 +1127,8 @@ def attach_file_bytes(wid, brand_id, data_bytes, filename, kind="", title="", co
                   (brand_id, kind, work_id))
 
     now = now_iso()
+    if job and job["status"] == "running":
+        raise MediaError("Video/giọng đọc của mục này đang được tạo, đợi xong rồi tải file lên.")
     if job:
         jid = job["id"]
         vs = json.loads(job["versions"] or "[]")
@@ -1089,11 +1145,13 @@ def attach_file_bytes(wid, brand_id, data_bytes, filename, kind="", title="", co
              json.dumps(cfg, ensure_ascii=False), "review", "[]", who, now, now),
         )
 
-    aid, _ = _save_asset(wid, brand_id, jid, ver, kind, data_bytes, 0, ext=ext, mime=mime)
+    aid, full = _save_asset(wid, brand_id, jid, ver, kind, data_bytes, 0, ext=ext, mime=mime)
+    sec = round(media_seconds(full), 1)
+    execute("UPDATE media_assets SET duration_sec=? WHERE id=?", (sec, aid))
     vs.append({
         "n": ver,
         "asset_id": aid,
-        "duration_sec": 0,
+        "duration_sec": sec,
         "credits": 0,
         "is_free_redo": False,
         "cost_usd": 0.0,
@@ -1103,7 +1161,7 @@ def attach_file_bytes(wid, brand_id, data_bytes, filename, kind="", title="", co
         "created_by": who,
     })
     execute(
-        "UPDATE media_jobs SET status='review', versions=?, "
+        "UPDATE media_jobs SET status='review', versions=?, approved_version=NULL, approved_by=NULL, approved_at=NULL, error=NULL, "
         "content_id=COALESCE(content_id, ?), task_id=COALESCE(task_id, ?), "
         "work_id=COALESCE(work_id, ?), request_id=COALESCE(request_id, ?), updated_at=? WHERE id=?",
         (json.dumps(vs, ensure_ascii=False), content_id, task_id, work_id, request_id, now, jid),
@@ -1138,26 +1196,33 @@ def run_job_async(job_id, cfg, feedback, who, uid, hold_id, credits_charged, is_
             return
         wid = job["workspace_id"]
         vs = json.loads(job["versions"] or "[]")
-        ver = len(vs) + 1
-        total_cost = 0.0
+        ver = (vs[-1]["n"] + 1) if vs else 1
+        total_cost, warns, real_dur = 0.0, [], cfg["duration"]
         try:
             if job["kind"] == "voice":
                 _set_progress(job_id, "Đang tạo giọng đọc bằng ElevenLabs…")
                 audio_bytes, cost = synthesize_voice(job["script_text"], cfg["voice_id"], wid, uid)
                 total_cost += cost
-                aid, _ = _save_asset(wid, job["brand_id"], job_id, ver, "voice", audio_bytes, cfg["duration"])
+                aid, full = _save_asset(wid, job["brand_id"], job_id, ver, "voice", audio_bytes, cfg["duration"])
+                real_dur = round(media_seconds(full), 1) or real_dur
+                execute("UPDATE media_assets SET duration_sec=? WHERE id=?", (real_dur, aid))
             else:
                 with tempfile.TemporaryDirectory(prefix=f"sh_job_{job_id}_") as tmp:
                     tmp_p = Path(tmp)
-                    voice_file = None
+                    voice_file, tempo, spoken = None, 1.0, 0
                     if cfg.get("include_voice") and (job["script_text"] or "").strip():
                         _set_progress(job_id, "Bước 1/3: Đang tạo giọng đọc (ElevenLabs)…")
                         ab, c1 = synthesize_voice(job["script_text"], cfg["voice_id"], wid, uid)
                         total_cost += c1
                         voice_file = tmp_p / "voice.mp3"
                         voice_file.write_bytes(ab)
+                        sec = media_seconds(voice_file)
+                        tempo, real_dur, w = fit_voice(sec, cfg["duration"])
+                        spoken = sec / tempo
+                        if w:
+                            warns.append(w)
 
-                    prompts = _build_scene_prompts(job, cfg, feedback=feedback)
+                    prompts = _build_scene_prompts(job, {**cfg, "duration": real_dur}, feedback=feedback)
                     clip_paths = []
                     for i, (pr, sec) in enumerate(prompts, 1):
                         _set_progress(job_id, f"Bước 2/3: Đang tạo cảnh video {i}/{len(prompts)} (Veo)…")
@@ -1170,25 +1235,26 @@ def run_job_async(job_id, cfg, feedback, who, uid, hold_id, credits_charged, is_
                     _set_progress(job_id, "Bước 3/3: Đang ghép video, âm thanh & phụ đề (ffmpeg)…")
                     srt_file = None
                     if cfg.get("subtitles"):
-                        srt_txt = build_srt(json.loads(job["scenes_json"] or "[]"), cfg["duration"], job["script_text"])
+                        srt_txt = build_srt(json.loads(job["scenes_json"] or "[]"), spoken or real_dur, job["script_text"])
                         if srt_txt.strip():
                             srt_file = tmp_p / "sub.srt"
                             srt_file.write_text(srt_txt, encoding="utf-8")
                     logo_p = _find_brand_logo(job["brand_id"]) if cfg.get("use_logo") else None
                     out_mp4 = tmp_p / "final.mp4"
-                    compose_video(
+                    warns += compose_video(
                         clip_paths=clip_paths,
                         voice_path=str(voice_file) if voice_file else None,
                         out_path=str(out_mp4),
                         aspect_ratio=cfg["aspect_ratio"],
                         quality=cfg["quality"],
-                        duration=cfg["duration"],
+                        duration=real_dur,
+                        voice_tempo=tempo,
                         music=cfg.get("music", "none"),
                         srt_path=str(srt_file) if srt_file else None,
                         logo_path=logo_p,
                         cta_text=cfg.get("cta_text", ""),
                     )
-                    aid, _ = _save_asset(wid, job["brand_id"], job_id, ver, "video", out_mp4.read_bytes(), cfg["duration"])
+                    aid, _ = _save_asset(wid, job["brand_id"], job_id, ver, "video", out_mp4.read_bytes(), real_dur)
 
             if hold_id:
                 billing.capture(hold_id)
@@ -1198,7 +1264,8 @@ def run_job_async(job_id, cfg, feedback, who, uid, hold_id, credits_charged, is_
             cur_vs.append({
                 "n": ver,
                 "asset_id": aid,
-                "duration_sec": cfg["duration"],
+                "duration_sec": real_dur,
+                "warnings": warns,
                 "credits": int(credits_charged),
                 "is_free_redo": bool(is_free_redo),
                 "cost_usd": round(total_cost, 6),
@@ -1243,10 +1310,12 @@ def run_job_async(job_id, cfg, feedback, who, uid, hold_id, credits_charged, is_
 
 
 def cleanup_expired():
-    """Xóa file media đã quá hạn lưu trữ (mặc định 90 ngày)."""
+    """Xóa file media đã quá hạn lưu trữ (mặc định 90 ngày). Bản đã chốt thì giữ lại."""
     ensure_schema()
     now = now_iso()
-    rows = query("SELECT id, rel_path FROM media_assets WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+    rows = query("SELECT id, rel_path FROM media_assets WHERE expires_at IS NOT NULL AND expires_at <= ? "
+                 "AND NOT EXISTS (SELECT 1 FROM media_jobs j WHERE j.id=media_assets.job_id AND j.status='approved' "
+                 "AND j.approved_version=media_assets.version)", (now,))
     removed = 0
     for r in rows:
         p = asset_path(r)

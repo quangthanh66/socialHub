@@ -1,5 +1,6 @@
 """SQLite: chiến dịch, công việc, lịch nội dung, số liệu, yêu cầu Claude, thành viên, lịch sử, nhật ký."""
 import json
+import math
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -174,6 +175,11 @@ CREATE TABLE IF NOT EXISTS posts (
 CREATE INDEX IF NOT EXISTS idx_posts_pub ON posts(brand_id, published_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_contents_planned ON contents(planned_at);
+CREATE TABLE IF NOT EXISTS claude_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id INTEGER,
+    started_at TEXT NOT NULL
+);
 """
 
 
@@ -203,6 +209,7 @@ NEW_COLUMNS = {
     "requests": ["qa TEXT DEFAULT '[]'", "kind TEXT DEFAULT 'plan'", "target_type TEXT", "target_id INTEGER", "parent_id INTEGER",
                  "requested_by TEXT", "preview INTEGER DEFAULT 0", "schedule_id INTEGER",
                  "cost_usd REAL", "duration_ms INTEGER"],
+    "schedules": ["armed_at TEXT"],
 }
 
 
@@ -256,6 +263,20 @@ def execute(sql, params=()):
         return cur.lastrowid
 
 
+def execute_count(sql, params=()):
+    """Như execute nhưng trả số dòng bị đổi (dùng để giành quyền xử lý, tránh bấm 2 lần chạy 2 lượt)."""
+    with tx() as c:
+        return c.execute(sql, params).rowcount
+
+
+def remigrate():
+    """Sau khi khôi phục bản sao lưu cũ: bổ sung bảng/cột mới cho khớp phiên bản đang chạy."""
+    with _lock:
+        c = conn()
+        c.executescript(SCHEMA)
+        _migrate(c)
+
+
 def log(level, message):
     print(f"[{level}] {message}", flush=True)
     try:
@@ -281,6 +302,9 @@ def kv_set(key, value):
 
 
 def save_stat(account_key, day, metric, value, source):
+    value = float(value)
+    if not math.isfinite(value):          # inf/nan làm hỏng JSON của cả trang số liệu
+        raise ValueError(f"Số liệu {metric} không hợp lệ")
     execute("INSERT INTO stats(account_key, day, metric, value, source) VALUES(?,?,?,?,?) "
             "ON CONFLICT(account_key, day, metric) DO UPDATE SET value=excluded.value, source=excluded.source",
             (account_key, day, metric, float(value), source))

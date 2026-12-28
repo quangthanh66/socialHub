@@ -194,6 +194,10 @@ def workspace_brand_ids(wid):
     return [r["id"] for r in query("SELECT id FROM projects WHERE workspace_id=?", (wid,))]
 
 
+def project_exists(bid):
+    return bool(one("SELECT 1 x FROM projects WHERE id=?", (bid,)))
+
+
 def project_workspace(bid):
     r = one("SELECT workspace_id FROM projects WHERE id=?", (bid,))
     return r and r["workspace_id"]
@@ -324,6 +328,11 @@ def new_email_token(uid, kind, hours):
     t = secrets.token_urlsafe(32)
     execute("INSERT INTO email_tokens(token, user_id, kind, expires_at) VALUES (?,?,?,?)", (t, uid, kind, _utc(hours=hours)))
     return t
+
+
+def drop_email_tokens(uid, kind):
+    """Đổi mật khẩu rồi thì mọi link đặt lại mật khẩu cũ hết tác dụng."""
+    execute("DELETE FROM email_tokens WHERE user_id=? AND kind=? AND used_at IS NULL", (uid, kind))
 
 
 def use_email_token(t, kind):

@@ -19,7 +19,7 @@ import sys
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import auth
+from . import auth, proc
 from .config import BASE_DIR, DATA_DIR, PORT, get_brand, load_brands
 from .db import kv_get, kv_set, log, now_iso
 from .platforms import all_adapters
@@ -89,17 +89,18 @@ def _claude_chrome(prompt, tools, timeout=200, mcp_config=None, env=None):
     exe = claude_exe()
     if not exe:
         raise RuntimeError("Máy chủ chưa cài Claude Code (lệnh `claude`)")
-    cmd = [exe, "-p", prompt, "--chrome", "--output-format", "json", "--no-session-persistence",
+    cmd = [exe, "-p", "--chrome", "--output-format", "json", "--no-session-persistence",
            "--strict-mcp-config", "--mcp-config", str(mcp_config or _empty_mcp()), "--tools", "",
            "--permission-mode", "dontAsk", "--allowedTools", ",".join(tools)]
     if os.getenv("CLAUDE_MODEL"):
         cmd += ["--model", os.getenv("CLAUDE_MODEL")]
-    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                       env={**os.environ, "PYTHONIOENCODING": "utf-8", **(env or {})},
-                       timeout=timeout, cwd=str(DATA_DIR), stdin=subprocess.DEVNULL)
+    p = proc.run(cmd, prompt, timeout=timeout, env={**os.environ, "PYTHONIOENCODING": "utf-8", **(env or {})},
+                 cwd=str(DATA_DIR))
     try:
         out = json.loads(p.stdout or "{}")
     except ValueError:
+        out = {}
+    if not isinstance(out, dict):
         out = {}
     out["_rc"] = p.returncode
     if not out.get("result") and (p.stderr or p.stdout):
@@ -392,10 +393,16 @@ def run_brand(bid, who="Lịch tự động", daily_days=0):
     token = auth.new_run_token(bid, 0)
     env = {"SOCIALHUB_URL": f"http://127.0.0.1:{PORT}", "SOCIALHUB_TOKEN": token,
            "SOCIALHUB_ACTOR": "Claude (đọc số liệu)", "SOCIALHUB_ON_SERVER": "1"}
-    ensure_chrome()
-    dev = server_device()
-    if not dev and heal_browser():
+    try:
+        ensure_chrome()
         dev = server_device()
+        if not dev and heal_browser():
+            dev = server_device()
+    except Exception as e:
+        auth.drop_run_token(token)
+        _set_status(bid, state="idle", finished=now_iso(), ok=False, message=f"Không mở được Chrome của máy chủ: {e}")
+        log("ERROR", f"Đọc số liệu bằng trình duyệt {bid}: {e}")
+        return
     if not dev:
         _set_status(bid, state="idle", finished=now_iso(), ok=False,
                     message="Chưa tìm thấy Chrome của máy chủ: mở Chrome trên máy chủ, cài tiện ích Claude in Chrome "
@@ -412,8 +419,8 @@ def run_brand(bid, who="Lịch tự động", daily_days=0):
             log("INFO", f"Chạy lại lượt đồng bộ {bid} với Chrome máy chủ vừa nhận diện lại")
             prompt = build_prompt(bid, brand.get("name") or bid, chans, server_device()["device_id"], daily_days)
             out = _claude_chrome(prompt, tools, timeout=limit, mcp_config=_mcp_config(), env=env)
-        ok = out["_rc"] == 0 and not out.get("is_error") and "chưa kết nối" not in (out.get("result") or "")
-        msg = (out.get("result") or out.get("_err") or f"mã lỗi {out['_rc']}").strip()
+        ok = out["_rc"] == 0 and not out.get("is_error") and bool((out.get("result") or "").strip()) and "chưa kết nối" not in (out.get("result") or "")
+        msg = (out.get("result") or out.get("_err") or f"Claude không trả về kết quả (mã {out['_rc']})").strip()
         _set_status(bid, state="idle", finished=now_iso(), ok=ok, message=msg[:1500],
                     cost_usd=out.get("total_cost_usd"), duration_ms=out.get("duration_ms"))
         if ok and daily_days:

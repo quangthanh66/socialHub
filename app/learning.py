@@ -48,7 +48,7 @@ def ensure_schema():
 
 def _time_slot(published_at):
     m = re.search(r"T(\d{2}):", str(published_at or ""))
-    if not m:
+    if not m or str(published_at).endswith("T00:00"):       # chỉ có ngày, không biết giờ
         return "khac"
     h = int(m.group(1))
     if 6 <= h < 11:
@@ -82,7 +82,7 @@ def _score(r):
 def tracking_summary(brand_id, days=30):
     """Tổng hợp toàn bộ bài đã đăng trong `days` ngày gần nhất của dự án."""
     days = max(7, min(180, int(days or 30)))
-    since = (datetime.now(VN) - timedelta(days=days)).strftime("%Y-%m-%d")
+    since = (datetime.now(VN) - timedelta(days=days - 1)).strftime("%Y-%m-%d")
     items = posts_mod.rows([brand_id], since)
     # Bổ sung các bài trong contents đã đánh dấu posted nhưng chưa có stats_at (để đếm đủ số bài đã đăng)
     linked_cids = {r["content_id"] for r in items if r.get("content_id")}
@@ -118,13 +118,13 @@ def tracking_summary(brand_id, days=30):
             buckets.setdefault(k, []).append(r)
         out = []
         for k, arr in buckets.items():
-            vs = [(x["views"] if x["views"] is not None else (x["reach"] or 0)) for x in arr]
+            vs = [v for v in ((x["views"] if x["views"] is not None else x["reach"]) for x in arr) if v is not None]
             es = [x["engagement"] for x in arr]
             out.append({
                 "key": k,
                 "label": (label_map or {}).get(k, k),
                 "count": len(arr),
-                "avg_views": round(sum(vs) / len(vs), 1),
+                "avg_views": round(sum(vs) / len(vs), 1) if vs else 0,
                 "avg_engagement": round(sum(es) / len(es), 1),
                 "avg_score": round(sum(_score(x) for x in arr) / len(arr), 1),
             })
@@ -345,34 +345,34 @@ def prompt_block(brand_id):
     return "\n".join(lines)
 
 
-def _url_key(u):
-    u = (u or "").strip()
-    m = re.search(r"(?:youtube\.com/watch\?[^#]*\bv=|youtu\.be/|youtube\.com/shorts/)([A-Za-z0-9_-]{5,20})", u, re.I)
-    if m:
-        return "yt:" + m.group(1).lower()
-    return posts_mod._norm_url(u)
+def default_posted_at(c):
+    """Người dùng bấm "Đã đăng" mà không ghi giờ: nếu bài lên lịch trong 24 giờ qua thì lấy giờ đã lên lịch
+    (thường bấm muộn hơn lúc đăng), còn lại lấy giờ hiện tại. Có số liệu thật từ kênh thì dùng giờ thật."""
+    now = datetime.now(VN)
+    lo, hi = ((now - timedelta(days=d)).strftime("%Y-%m-%dT%H:%M") for d in (1, 0))
+    plan = (c.get("planned_at") or "")[:16]
+    return plan if len(plan) == 16 and lo <= plan <= hi else hi
 
 
-def mark_content_posted(content_id, post_url, posted_at=None):
+def mark_content_posted(content_id, post_url, posted_at=None, who=""):
     """Đánh dấu bài trong Lịch là Đã đăng, lưu link bài và tự khớp số liệu nếu đã có trong bảng posts."""
     c = one("SELECT * FROM contents WHERE id=? AND deleted_at IS NULL", (content_id,))
     if not c:
         return None
     url = (post_url or "").strip()[:1000]
-    ts = (posted_at or "").strip() or datetime.now(VN).strftime("%Y-%m-%dT%H:%M")
+    # đã đăng từ trước, giờ chỉ cập nhật link: giữ giờ đăng cũ
+    ts = (posted_at or "").strip() or (c["status"] == "posted" and c["posted_at"]) or default_posted_at(c)
     execute(
-        "UPDATE contents SET status='posted', post_url=?, posted_at=?, updated_at=? WHERE id=?",
-        (url, ts, now_iso(), content_id),
+        "UPDATE contents SET status='posted', post_url=COALESCE(NULLIF(?, ''), post_url), posted_at=?, "
+        "approved_by=COALESCE(approved_by, ?), approved_at=COALESCE(approved_at, ?), updated_at=? WHERE id=?",
+        (url, ts, who or None, now_iso(), now_iso(), content_id),
     )
     # Thử khớp ngay với bài đã sync từ OAuth/API/CSV trong bảng posts
     linked_post = None
     if url:
-        uk = _url_key(url)
         cand = query("SELECT id, ext_id, url FROM posts WHERE brand_id=?", (c["brand_id"],))
         for p in cand:
-            pk = _url_key(p["url"])
-            tail = (p["ext_id"] or "").split("_")[-1].lower()
-            if (pk and pk == uk) or (len(tail) >= 6 and tail in url.lower()):
+            if posts_mod.same_post(p["url"], url, p["ext_id"]):
                 execute("UPDATE posts SET content_id=? WHERE id=?", (content_id, p["id"]))
                 posts_mod._link_content(p["id"])
                 linked_post = p["id"]

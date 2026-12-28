@@ -27,7 +27,9 @@ class _Graph:
             raise PlatformError(f"Graph API {r.status_code}: {r.text[:300]}")
         if r.status_code >= 400 or "error" in data:
             err = data.get("error", {})
-            raise PlatformError(f"Graph API: {err.get('message', r.text[:300])} (code {err.get('code')})")
+            e = PlatformError(f"Graph API: {err.get('message', r.text[:300])} (code {err.get('code')})")
+            e.code = err.get("code")
+            raise e
         return data
 
 
@@ -80,7 +82,7 @@ def _insight_values(g, obj_id, candidates, memo_key):
     """candidates: {tên chỉ số của hub: [tên chỉ số Meta, ...]}. Trả {views: 123, ...}."""
     from ..db import kv_get, kv_set
     memo = kv_get(memo_key) or {}
-    out = {}
+    out, unsure = {}, False
     for field, names in candidates.items():
         for name in ([memo[field]] if memo.get(field) else []) + [n for n in names if n != memo.get(field)]:
             if name == "-":
@@ -94,10 +96,15 @@ def _insight_values(g, obj_id, candidates, memo_key):
                         memo[field] = name
                         kv_set(memo_key, memo)
                     break
-            except PlatformError:
+            except PlatformError as e:
+                if e.code != 100:          # 100 = chỉ số không tồn tại; còn lại (giới hạn lượt gọi, token...) là lỗi tạm
+                    unsure = True
+                continue
+            except httpx.HTTPError:
+                unsure = True
                 continue
         else:
-            if field not in memo:          # không chỉ số nào dùng được: thôi không thử nữa
+            if field not in memo and not unsure:          # không chỉ số nào dùng được: thôi không thử nữa
                 memo[field] = "-"
                 kv_set(memo_key, memo)
     return out

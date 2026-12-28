@@ -40,7 +40,7 @@ def check_password(pw, stored):
         _, salt, h = (stored or "").split("$")
     except ValueError:
         return False
-    return secrets.compare_digest(hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 200_000).hex(), h)
+    return secrets.compare_digest(hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8", "replace"), bytes.fromhex(salt), 200_000).hex(), h)
 
 
 def login_required():
@@ -69,16 +69,22 @@ def gate_value():
 
 
 def gate_ok(request: Request):
-    return not gate_enabled() or secrets.compare_digest(request.cookies.get(GATE_COOKIE, "") or "", gate_value())
+    return not gate_enabled() or secrets.compare_digest((request.cookies.get(GATE_COOKIE, "") or "").encode("utf-8", "replace"), gate_value().encode())
 
 
 def check_site_password(pw):
-    return gate_enabled() and secrets.compare_digest((pw or "").encode(), SITE_PASSWORD.encode())
+    return gate_enabled() and secrets.compare_digest((pw or "").encode("utf-8", "replace"), SITE_PASSWORD.encode())
 
 
 def client_key(request: Request):
-    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-    return fwd or (request.client.host if request.client else "?")
+    host = request.client.host if request.client else "?"
+    if host in ("127.0.0.1", "::1"):
+        # Chỉ tin header khi đi qua proxy trên chính máy này (cloudflared/Caddy). Phần tử CUỐI do proxy ghi, các phần
+        # tử trước do người gọi tự điền được nên không dùng để tính số lần thử sai.
+        cf = (request.headers.get("cf-connecting-ip") or "").strip()
+        fwd = (request.headers.get("x-forwarded-for") or "").split(",")[-1].strip()
+        return cf or fwd or host
+    return host
 
 
 def gate_blocked(key, limit=10, window=900):
@@ -138,7 +144,7 @@ def resolve(request: Request):
         if run:
             return {"name": actor_hdr or f"Claude (YC #{run['request_id']})", "role": "claude", "brands": "*",
                     "kind": "claude", "run": run}
-        if secrets.compare_digest(tok, api_token()):
+        if secrets.compare_digest(tok.encode("utf-8", "replace"), api_token().encode()):
             return {"name": actor_hdr or "Claude", "role": "claude", "brands": "*", "kind": "claude", "run": None}
         return None
     if not gate_ok(request):
@@ -151,7 +157,7 @@ def resolve(request: Request):
     if INTERNAL_MODE:
         # Chế độ nội bộ: ai đăng nhập vào cũng xem & xử lý được toàn bộ dự án/kênh của hệ thống
         return {"name": sess["name"], "role": "manager", "kind": "user", "brands": "*",
-                "id": sess["id"], "email": sess["email"], "ws": wid, "ws_role": "owner", "is_admin": bool(sess["is_admin"]),
+                "id": sess["id"], "email": sess["email"], "ws": wid, "ws_role": "owner" if sess["is_admin"] else role, "is_admin": bool(sess["is_admin"]),
                 "verified": True, "token": sess["token"], "run": None}
     return {"name": sess["name"], "role": "viewer" if role == "viewer" else "manager", "kind": "user",
             "id": sess["id"], "email": sess["email"], "ws": wid, "ws_role": role, "is_admin": bool(sess["is_admin"]),
@@ -209,6 +215,9 @@ def check_brand(request: Request, brand_id):
     allowed = allowed_brands(request)
     if allowed is not None and brand_id not in allowed:
         raise HTTPException(403, f"Không có quyền với dự án {brand_id or '(không rõ)'}")
+    if allowed is None and brand_id and not accounts.project_exists(brand_id):
+        # Nội bộ: ai cũng vào được mọi dự án, nhưng phải là dự án có thật (mã dự án còn được ghép vào đường dẫn file)
+        raise HTTPException(404, "Không có dự án này (có thể đã bị ẩn)")
 
 
 def run_request_id(request: Request):

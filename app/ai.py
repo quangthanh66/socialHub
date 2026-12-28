@@ -10,6 +10,7 @@ import subprocess
 import threading
 from datetime import datetime, timedelta, timezone
 
+from . import proc
 from .config import INTERNAL_MODE
 from .db import execute, now_iso, one, query
 
@@ -193,7 +194,7 @@ def _run_via_cli(wid, uid, purpose, system, content, schema):
     if m:
         cmd += ["--model", m]
     try:
-        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        r = proc.run(cmd, prompt, timeout=300)
     except subprocess.TimeoutExpired:
         raise AIError("Claude trên máy chạy quá thời gian (5 phút), thử lại.")
     except OSError as e:
@@ -445,10 +446,16 @@ PLAN_SCHEMA = {
 def clean_plan_items(items, platforms):
     out, today = [], _vn_today()
     for it in items or []:
-        d, t = str(it.get("date") or ""), str(it.get("time") or "")
-        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d) or d <= today or it.get("platform") not in platforms:
+        if not isinstance(it, dict):
             continue
-        if not re.match(r"^\d{2}:\d{2}$", t):
+        d, t = str(it.get("date") or ""), str(it.get("time") or "")
+        try:
+            d = datetime.strptime(d, "%Y-%m-%d").strftime("%Y-%m-%d")      # bỏ ngày không có thật (2026-99-99)
+        except ValueError:
+            continue
+        if d <= today or it.get("platform") not in platforms:
+            continue
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
             t = "19:00"
         out.append({"date": d, "time": t, "platform": it["platform"], "format": it.get("format") if it.get("format") in FORMATS else "khac",
                     "title": str(it.get("title") or "")[:200], "brief": str(it.get("brief") or "")[:2000],
@@ -563,21 +570,37 @@ WORK_SCHEMA = {
 }
 
 
+def _sec(v):
+    try:
+        return max(1, min(120, int(float(v or 3))))
+    except (TypeError, ValueError, OverflowError):
+        return 3
+
+
+def _strs(v, sep=None):
+    """AI/người dùng đôi khi gửi chuỗi thay vì danh sách."""
+    if isinstance(v, str):
+        return v.split(sep) if sep else v.split()
+    return v if isinstance(v, list) else []
+
+
 def clean_work(d, kind):
+    d = d if isinstance(d, dict) else {}
     s = lambda v, n=4000: str(v or "").strip()[:n]
+    dicts = lambda v: [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
     out = {"title": s(d.get("title"), 200), "hook": s(d.get("hook"), 500), "caption": s(d.get("caption"), 5000),
            "cta": s(d.get("cta"), 500), "notes": s(d.get("notes"), 2000),
            "voice_id": s(d.get("voice_id"), 100),
-           "hashtags": [("#" + s(h, 60).lstrip("#")).replace(" ", "") for h in d.get("hashtags") or [] if s(h)][:15],
-           "comments": [s(c, 1000) for c in d.get("comments") or [] if s(c)][:5],
+           "hashtags": [("#" + s(h, 60).lstrip("#")).replace(" ", "") for h in _strs(d.get("hashtags")) if s(h)][:15],
+           "comments": [s(c, 1000) for c in _strs(d.get("comments"), "\n") if s(c)][:5],
            "script": [], "slides": []}
     if kind == "video":
-        out["script"] = [{"seconds": max(1, min(120, int(x.get("seconds") or 3))), "visual": s(x.get("visual"), 1000),
+        out["script"] = [{"seconds": _sec(x.get("seconds")), "visual": s(x.get("visual"), 1000),
                           "voiceover": s(x.get("voiceover"), 1500), "on_screen_text": s(x.get("on_screen_text"), 300)}
-                         for x in d.get("script") or []][:30]
+                         for x in dicts(d.get("script"))][:30]
     if kind == "carousel":
         out["slides"] = [{"heading": s(x.get("heading"), 200), "text": s(x.get("text"), 1500), "visual": s(x.get("visual"), 600)}
-                         for x in d.get("slides") or []][:15]
+                         for x in dicts(d.get("slides"))][:15]
     return out
 
 

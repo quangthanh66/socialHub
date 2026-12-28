@@ -3,17 +3,21 @@
 Tool KHÔNG đăng bài, KHÔNG trả lời comment/tin nhắn. Claude làm việc qua MCP (mcp_server.py) và claude_runner.
 """
 import csv
-import io
 import json
+import math
 import os
 import re
+import socket
+import sqlite3
 import sys
 import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from html import escape
 from typing import Optional
 
+import httpx
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -26,12 +30,13 @@ from . import projfiles
 from . import browser_collect
 from .auth import actor, check_brand, is_claude, require_admin, require_manager, require_owner, user
 from .config import (BASE_DIR, DATA_DIR, DB_PATH, EDITABLE_PLATFORMS, HOST, INTERNAL_MODE, PORT, STALE_STATS_DAYS, _yaml_brands, get_brand,
-                     load_brands, read_accounts_raw, slug, write_accounts_raw)
-from .db import execute, kv_get, kv_set, log, now_iso, one, query, save_stat
+                     load_brands, read_accounts_raw, slug, write_accounts_raw, write_text_safe)
+from .db import execute, execute_count, kv_get, kv_set, log, now_iso, one, query, save_stat
 from .platforms import all_adapters
 
 VERSION = "3.8.0"
 _STARTED_AT = time.time()
+VN = timezone(timedelta(hours=7))
 ND = "deleted_at IS NULL"          # chưa bị xóa (xóa mềm -> thùng rác)
 TRASH_DAYS = 30
 
@@ -232,7 +237,7 @@ async def guard(request: Request, call_next):
         lim = {"/api/auth/login": (30, 300), "/api/auth/register": (15, 900), "/api/auth/forgot": (8, 900)}[path]
         if not ops.check_rate_limit(path, auth.client_key(request), lim[0], lim[1]):
             return ops.apply_security_headers(request, JSONResponse({"detail": "Gửi yêu cầu quá nhanh, vui lòng thử lại sau ít phút."}, status_code=429))
-    u = auth.resolve(request)
+    u = await run_in_threadpool(auth.resolve, request)      # có đọc database: không chặn các yêu cầu khác
     is_oauth_cb = ((path.startswith("/api/oauth/") or path == "/api/gdrive/callback") and path.endswith("/callback") and request.method == "GET")
     if u is None and path not in PUBLIC and not is_oauth_cb and not (path.startswith("/api/invites/") and request.method == "GET"):
         return ops.apply_security_headers(request, JSONResponse({"detail": "Cần đăng nhập" if auth.gate_ok(request) else "Cần mật khẩu"}, status_code=401))
@@ -251,6 +256,15 @@ async def guard(request: Request, call_next):
     return ops.apply_security_headers(request, await call_next(request))
 
 
+def _bad_input(request, exc):
+    log("WARN", f"Dữ liệu gửi lên không hợp lệ ở {request.url.path}: {exc!r}"[:300])
+    return JSONResponse({"detail": "Dữ liệu không hợp lệ, kiểm tra lại các ô vừa nhập"}, status_code=400)
+
+
+for _exc in (sqlite3.IntegrityError, OverflowError, UnicodeEncodeError):
+    app.add_exception_handler(_exc, _bad_input)
+
+
 @app.get("/")
 def index():
     return FileResponse(BASE_DIR / "static" / "index.html")
@@ -259,7 +273,7 @@ def index():
 @app.get("/static/{name}")
 def static_file(name: str):
     p = (BASE_DIR / "static" / name).resolve()
-    if p.parent != (BASE_DIR / "static").resolve() or not p.exists():
+    if p.parent != (BASE_DIR / "static").resolve() or not p.is_file():
         raise HTTPException(404)
     return FileResponse(p)
 
@@ -444,6 +458,7 @@ def reset_password(request: Request, body: ResetIn):
         raise HTTPException(400, "Link đặt lại mật khẩu đã hết hạn hoặc đã dùng")
     execute("UPDATE users SET password_hash=?, email_verified=1 WHERE id=?", (auth.hash_password(body.password), uid))
     accounts.drop_user_sessions(uid)
+    accounts.drop_email_tokens(uid, "reset")
     return _login_response(request, uid)
 
 
@@ -494,6 +509,7 @@ def update_account(request: Request, body: AccountIn):
             raise HTTPException(400, "Mật khẩu hiện tại không đúng")
         execute("UPDATE users SET password_hash=? WHERE id=?", (auth.hash_password(body.password), u["id"]))
         accounts.drop_user_sessions(u["id"], keep=u["token"])
+        accounts.drop_email_tokens(u["id"], "reset")
     return {"ok": True}
 
 
@@ -926,18 +942,18 @@ def _check_date(s, field):
     if s in (None, ""):
         return None
     try:
-        date.fromisoformat(s[:10])
+        return date.fromisoformat(s[:10]).isoformat()
     except ValueError:
         raise HTTPException(400, f"{field} phải có dạng YYYY-MM-DD")
-    return s[:10]
 
 
 def _check_dt(s):
     if s in (None, ""):
         return None
     try:
-        return datetime.fromisoformat(s).strftime("%Y-%m-%dT%H:%M")
-    except ValueError:
+        d = datetime.fromisoformat(s)
+        return (d.astimezone(VN) if d.tzinfo else d).strftime("%Y-%m-%dT%H:%M")
+    except (ValueError, OverflowError):
         raise HTTPException(400, "planned_at phải có dạng YYYY-MM-DDTHH:MM (giờ Việt Nam)")
 
 
@@ -966,14 +982,122 @@ def _scope(request, brand_id, col, params):
         params.append(brand_id)
         return f" AND {col}=?"
     allowed = auth.allowed_brands(request)
-    if allowed is None:
-        return ""
+    if allowed is None:                     # nội bộ: mọi dự án đang có (không lẫn dữ liệu của dự án đã ẩn)
+        return f" AND ({col} IS NULL OR {col} IN (SELECT id FROM projects))"
     params.extend(sorted(allowed))
     return f" AND {col} IN ({','.join('?' * len(allowed)) or 'NULL'})"
 
 
 def _today():
     return jobs.today_vn()
+
+
+def _now_vn():
+    return datetime.now(VN).strftime("%Y-%m-%dT%H:%M")
+
+
+def _acc_scope(request, brand_id, col, params):
+    """Như _scope nhưng cho cột kênh (brand:platform)."""
+    return _scope(request, brand_id, f"substr({col}, 1, instr({col}, ':') - 1)", params)
+
+
+def _days(d, hi=365):
+    return max(1, min(int(d or 1), hi))
+
+
+def _need_brand(request, bid):
+    if not bid:
+        raise HTTPException(400, "Chọn dự án trước")
+    check_brand(request, bid)
+    return bid
+
+
+def _infer_brand(request, body):
+    """Dự án của mục mới: ghi rõ, hoặc suy từ kênh / bài / chiến dịch / yêu cầu Claude đang chạy."""
+    bid = body.brand_id or _brand_of(body.account_key)
+    for table, i in (("contents", getattr(body, "content_id", None)), ("campaigns", body.campaign_id),
+                     ("requests", auth.run_request_id(request))):
+        if not bid and i:
+            bid = (one(f"SELECT brand_id FROM {table} WHERE id=?", (i,)) or {}).get("brand_id")
+    return _need_brand(request, bid)
+
+
+def _check_refs(data, bid, old=None):
+    """Kênh, chiến dịch, bài gắn vào phải có thật và cùng dự án. Giá trị không đổi thì bỏ qua."""
+    old = old or {}
+    for k in ("account_key", "campaign_id", "content_id"):
+        if k not in data:
+            continue
+        data[k] = data[k] or None
+        v = data[k]
+        if v is None or v == old.get(k):
+            continue
+        if k == "account_key":
+            if _brand_of(v) != bid or v not in all_adapters():
+                raise HTTPException(400, f"Kênh không thuộc dự án này: {v}")
+        else:
+            r = one(f"SELECT brand_id FROM {'campaigns' if k == 'campaign_id' else 'contents'} WHERE id=? AND {ND}", (v,))
+            if not r or r["brand_id"] != bid:
+                raise HTTPException(400, f"{FIELD_VI[k]} #{v} không có trong dự án này")
+    return data
+
+
+def _required(data, *fields):
+    """Khi sửa: không cho xóa trắng các ô bắt buộc."""
+    for k in fields:
+        if k in data and not str(data[k] or "").strip():
+            raise HTTPException(400, f"{FIELD_VI.get(k, k)} không được để trống")
+
+
+def _check_range(d0, d1):
+    if d0 and d1 and d0 > d1:
+        raise HTTPException(400, "Ngày kết thúc phải sau ngày bắt đầu")
+
+
+def _numbers(metrics):
+    """Số liệu phải hữu hạn và không âm (inf/nan làm hỏng cả danh sách)."""
+    for k, v in metrics.items():
+        if v is None or not math.isfinite(v) or v < 0:
+            raise HTTPException(400, f"Số liệu '{k}' không hợp lệ (phải là số từ 0 trở lên)")
+    return metrics
+
+
+def _check_url(url):
+    """Link bài đã đăng: tự thêm https://, chặn chữ linh tinh."""
+    url = (url or "").strip()[:1000]
+    if url and not re.match(r"^https?://", url, re.I):
+        url = "https://" + url
+    if url and not re.fullmatch(r"https?://[^\s/]+\.[^\s]{2,}", url, re.I):
+        raise HTTPException(400, "Link bài không hợp lệ (vd https://www.facebook.com/...)")
+    return url
+
+
+def _update(table, item_id, data, stamp=True):
+    """Ghi mọi ô trong 1 câu lệnh: hoặc lưu hết, hoặc không lưu gì."""
+    if stamp and data:
+        data = {**data, "updated_at": now_iso()}
+    if data:
+        execute(f"UPDATE {table} SET {', '.join(k + '=?' for k in data)} WHERE id=?", (*data.values(), item_id))
+
+
+OPEN_REQ = "status IN ('pending','processing','need_info','awaiting_confirm')"
+
+
+def _no_open_request(kind, item_id):
+    r = one(f"SELECT id FROM requests WHERE target_type=? AND target_id=? AND {OPEN_REQ} ORDER BY id DESC LIMIT 1", (kind, item_id))
+    if r:
+        raise HTTPException(409, f"Claude đang làm mục này rồi (yêu cầu #{r['id']}), đợi xong rồi giao tiếp")
+
+
+def _check_publishable(caption, checklist, has_body=False, others=()):
+    """Điều kiện duyệt bài, dùng chung cho mọi nút duyệt."""
+    if not (caption or "").strip() and not has_body:
+        raise HTTPException(400, "Bài chưa có nội dung (caption trống), chưa duyệt được")
+    if any(PLACEHOLDER.search(t or "") for t in (caption, *others)):
+        raise HTTPException(400, "Nội dung còn chỗ trống [ ]. Điền thông tin đã chốt trước khi duyệt")
+    cl = json.loads(checklist or "[]")
+    if cl and not all(i.get("done") for i in cl):
+        raise HTTPException(400, "Checklist chưa xong")
 
 
 def record(item_type, item_id, brand_id, who, kind, text="", link=None):
@@ -1089,7 +1213,7 @@ def _new_brand(name, chans, knowledge=None, ws=None):
     if not ws:
         raise HTTPException(400, "Chưa chọn workspace")
     data = read_accounts_raw()
-    if any(b.get("workspace_id") == ws and (b.get("name") or "").strip().lower() == name.lower() for b in data["brands"]):
+    if any((INTERNAL_MODE or b.get("workspace_id") == ws) and (b.get("name") or "").strip().lower() == name.lower() for b in data["brands"]):
         raise HTTPException(400, "Đã có dự án tên này")
     lim = billing.limit(ws, "projects")
     if lim and sum(1 for b in data["brands"] if b.get("workspace_id") == ws) >= lim:
@@ -1104,13 +1228,12 @@ def _new_brand(name, chans, knowledge=None, ws=None):
     kf = BASE_DIR / "knowledge" / f"{bid}.md"
     kf.parent.mkdir(exist_ok=True)
     if knowledge is not None:
-        if kf.exists() and kf.read_text(encoding="utf-8").strip() not in ("", knowledge.strip()):
+        if kf.exists() and kf.read_text(encoding="utf-8", errors="replace").strip() not in ("", knowledge.strip()):
             execute("INSERT INTO knowledge_versions(brand_id, content, saved_by, saved_at) VALUES (?,?,?,?)",
-                    (bid, kf.read_text(encoding="utf-8"), "Tự động", now_iso()))
-        kf.write_text(knowledge, encoding="utf-8")
-    elif not kf.exists() or "dữ liệu giả" in kf.read_text(encoding="utf-8")[:200]:
-        kf.write_text(f"# {name}\n\n## Giới thiệu\n- (mô tả ngắn về dự án)\n\n## Giọng văn\n- \n\n## Không được\n- \n",
-                      encoding="utf-8")
+                    (bid, kf.read_text(encoding="utf-8", errors="replace"), "Tự động", now_iso()))
+        write_text_safe(kf, knowledge)
+    elif not kf.exists() or "dữ liệu giả" in kf.read_text(encoding="utf-8", errors="replace")[:200]:
+        write_text_safe(kf, f"# {name}\n\n## Giới thiệu\n- (mô tả ngắn về dự án)\n\n## Giọng văn\n- \n\n## Không được\n- \n")
     return bid
 
 
@@ -1211,7 +1334,7 @@ class ImportConfirmIn(BaseModel):
 
 
 def _find_by_name(data, name, ws):
-    return next((x for x in data["brands"] if x.get("workspace_id") == ws
+    return next((x for x in data["brands"] if (INTERNAL_MODE or x.get("workspace_id") == ws)
                  and (x.get("name") or "").strip().lower() == name.strip().lower()), None)
 
 
@@ -1356,7 +1479,7 @@ def import_project(request: Request, body: ImportConfirmIn):
     if body.spec is not None:
         miss = workflow.missing_spec_fields(body.spec, chans)
         if miss:
-            raise HTTPException(400, "Còn thiếu thông tin bắt buộc (B1): " + ", ".join(m["label"] for m in miss))
+            raise HTTPException(400, "Còn thiếu thông tin bắt buộc: " + ", ".join(m["label"] for m in miss))
     who = actor(request)
     with _proj_lock:
         data = read_accounts_raw()
@@ -1391,7 +1514,7 @@ def import_project(request: Request, body: ImportConfirmIn):
             execute("INSERT INTO knowledge_versions(brand_id, content, saved_by, saved_at) VALUES (?,?,?,?)",
                     (bid, brand["knowledge"], who, now_iso()))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        write_text_safe(path, text)
     if body.spec is not None:
         workflow.save_spec(bid, body.spec, who)
     log("INFO", f"{who} cập nhật dự án {name} (import file)")
@@ -1455,7 +1578,7 @@ def update_project(request: Request, bid: str, body: ProjectIn):
             name = body.name.strip()[:80]
             if not name:
                 raise HTTPException(400, "Nhập tên dự án")
-            if any(x is not b and x.get("workspace_id") == b.get("workspace_id")
+            if any(x is not b and (INTERNAL_MODE or x.get("workspace_id") == b.get("workspace_id"))
                    and (x.get("name") or "").strip().lower() == name.lower() for x in data["brands"]):
                 raise HTTPException(400, "Đã có dự án tên này")
             b["name"] = name
@@ -1530,7 +1653,7 @@ def save_knowledge(request: Request, brand_id: str, body: KnowledgeIn):
         execute("INSERT INTO knowledge_versions(brand_id, content, saved_by, saved_at) VALUES (?,?,?,?)",
                 (brand_id, b["knowledge"], actor(request), now_iso()))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body.knowledge, encoding="utf-8")
+    write_text_safe(path, body.knowledge)
     log("INFO", f"{actor(request)} cập nhật thông tin dự án {brand_id}")
     return brand_knowledge(request, brand_id)
 
@@ -1563,9 +1686,10 @@ class FactIn(BaseModel):
 def create_fact(request: Request, body: FactIn):
     if is_claude(request):
         raise HTTPException(403, "Claude không được tự chốt thông tin")
-    check_brand(request, body.brand_id)
+    _need_brand(request, body.brand_id)
     if not (body.label or "").strip() or not (body.value or "").strip():
         raise HTTPException(400, "Nhập tên và nội dung")
+    _check_range(_check_date(body.valid_from, "valid_from"), _check_date(body.valid_to, "valid_to"))
     fid = execute("INSERT INTO facts(brand_id, label, value, valid_from, valid_to, confirmed_by, created_at) "
                   "VALUES (?,?,?,?,?,?,?)", (body.brand_id, body.label.strip(), body.value.strip(),
                                              _check_date(body.valid_from, "valid_from"),
@@ -1672,9 +1796,12 @@ def _check_kpis(kpis):
         if not isinstance(k, dict) or k.get("metric") not in KPI_METRICS:
             raise HTTPException(400, f"KPI metric chỉ nhận: {', '.join(KPI_METRICS)}")
         try:
-            out.append({"metric": k["metric"], "target": float(k.get("target") or 0)})
+            v = float(k.get("target") or 0)
+            if not math.isfinite(v) or v < 0:
+                raise ValueError
+            out.append({"metric": k["metric"], "target": v})
         except (TypeError, ValueError):
-            raise HTTPException(400, "KPI target phải là số")
+            raise HTTPException(400, "KPI target phải là số từ 0 trở lên")
     return json.dumps(out)
 
 
@@ -1734,7 +1861,9 @@ def list_campaigns(request: Request, status: Optional[str] = None, brand_id: Opt
 def create_campaign(request: Request, body: CampaignIn):
     if not (body.name or "").strip():
         raise HTTPException(400, "Thiếu tên chiến dịch")
-    check_brand(request, body.brand_id)
+    body.brand_id = _need_brand(request, body.brand_id or (one("SELECT brand_id FROM requests WHERE id=?", (
+        auth.run_request_id(request),)) or {}).get("brand_id"))
+    _check_range(_check_date(body.start_date, "start_date"), _check_date(body.end_date, "end_date"))
     cid = execute("INSERT INTO campaigns(name, brand_id, goal, start_date, end_date, status, request_id, kpis, created_at) "
                   "VALUES (?,?,?,?,?,?,?,?,?)",
                   (body.name.strip(), body.brand_id, body.goal, _check_date(body.start_date, "start_date"),
@@ -1758,8 +1887,10 @@ def update_campaign(request: Request, cid: int, body: CampaignIn):
     if "kpis" in data:
         data["kpis"] = _check_kpis(data["kpis"])
     _check_enum(data.get("status"), CAMPAIGN_STATUS, "status")
-    for k, v in data.items():
-        execute(f"UPDATE campaigns SET {k}=? WHERE id=?", (v, cid))
+    _required(data, "name", "status")
+    if "start_date" in data or "end_date" in data:
+        _check_range(data.get("start_date", old["start_date"]), data.get("end_date", old["end_date"]))
+    _update("campaigns", cid, data, stamp=False)
     _log_changes("campaign", old, data, actor(request))
     return one("SELECT * FROM campaigns WHERE id=?", (cid,))
 
@@ -1787,7 +1918,7 @@ class TaskIn(BaseModel):
     content_id: Optional[int] = None
     result: Optional[str] = None
     link: Optional[str] = None
-    executor: Optional[str] = None       # ai | human (B5-B6)
+    executor: Optional[str] = None       # ai | human
 
 
 TASK_SELECT = (f"SELECT t.*, c.name campaign_name, x.title content_title, "
@@ -1830,28 +1961,29 @@ def get_task(request: Request, tid: int):
 def create_task(request: Request, body: TaskIn):
     if not (body.title or "").strip():
         raise HTTPException(400, "Thiếu tên công việc")
-    bid = body.brand_id or _brand_of(body.account_key)
-    check_brand(request, bid)
+    bid = _infer_brand(request, body)
+    ref = _check_refs({"account_key": body.account_key, "campaign_id": body.campaign_id, "content_id": body.content_id}, bid)
     who = actor(request)
     ex = body.executor if body.executor in ("ai", "human") else "human"
     tid = execute(
         "INSERT INTO tasks(title, description, campaign_id, brand_id, account_key, assignee, due_date, priority, "
         "status, created_by, request_id, content_id, result, link, executor, created_at, updated_at) "
         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (body.title.strip(), body.description, body.campaign_id, bid, body.account_key, body.assignee,
+        (body.title.strip(), body.description, ref["campaign_id"], bid, ref["account_key"], body.assignee,
          _check_date(body.due_date, "due_date"), _check_enum(body.priority, PRIORITY, "priority") or "normal",
          _check_enum(body.status, TASK_STATUS, "status") or "todo",
          "claude" if is_claude(request) else (body.created_by or who),
-         _claude_request_id(request, body.request_id), body.content_id, body.result, body.link, ex, now_iso(), now_iso()))
+         _claude_request_id(request, body.request_id), ref["content_id"], body.result, body.link, ex, now_iso(), now_iso()))
     record("task", tid, bid, who, "create", body.title.strip())
     return one("SELECT * FROM tasks WHERE id=?", (tid,))
 
 
 @app.post("/api/tasks/{tid}/run-ai")
 def run_ai_task(request: Request, tid: int):
-    """B6: Kích hoạt Claude Core tự xử lý task được phân loại executor='ai'."""
+    """Kích hoạt Claude Core tự xử lý task được phân loại executor='ai'."""
     require_manager(request)
     t = _get("tasks", tid, request)
+    _no_open_request("task", tid)
     rid = new_request(t["brand_id"], f"Tự động xử lý công việc AI #{tid}: {t['title']}. {t.get('description') or ''}",
                       "item", actor(request), target_type="task", target_id=tid)
     execute("UPDATE tasks SET status=CASE WHEN status='todo' THEN 'doing' ELSE status END, executor='ai', updated_at=? WHERE id=?",
@@ -1871,10 +2003,9 @@ def update_task(request: Request, tid: int, body: TaskIn):
     _check_enum(data.get("priority"), PRIORITY, "priority")
     if data.get("status") == "done" and is_claude(request):
         raise HTTPException(403, "Claude không tự đánh dấu Xong; hãy chuyển sang 'review' để người duyệt")
-    if data.get("account_key"):
-        check_brand(request, _brand_of(data["account_key"]))
-    for k, v in data.items():
-        execute(f"UPDATE tasks SET {k}=?, updated_at=? WHERE id=?", (v, now_iso(), tid))
+    _required(data, "title", "status", "priority")
+    _check_refs(data, old["brand_id"], old)
+    _update("tasks", tid, data)
     _log_changes("task", old, data, actor(request))
     if data.get("status") == "done" and old["status"] != "done":
         _sync_content_from_tasks(old.get("content_id") if "content_id" not in data else data["content_id"])
@@ -1882,7 +2013,7 @@ def update_task(request: Request, tid: int, body: TaskIn):
         _sync_flow_work_from_item(
             request, "task", tid, old["brand_id"], data.get("title") or old["title"],
             caption=data.get("result"), notes=data.get("description") or old.get("description") or "",
-            content_id=old.get("content_id"), who=actor(request),
+            content_id=data["content_id"] if "content_id" in data else old.get("content_id"), who=actor(request),
         )
     return get_task(request, tid)
 
@@ -2027,12 +2158,12 @@ def create_content(request: Request, body: ContentIn):
     status = _check_enum(body.status, CONTENT_STATUS, "status") or "idea"
     if status in ("ready", "posted"):
         raise HTTPException(400, "Bài mới tạo phải qua bước duyệt trước khi 'Đã duyệt' / 'Đã đăng'")
-    bid = body.brand_id or _brand_of(body.account_key)
-    check_brand(request, bid)
+    bid = _infer_brand(request, body)
+    ref = _check_refs({"account_key": body.account_key, "campaign_id": body.campaign_id}, bid)
     xid = execute(
         "INSERT INTO contents(title, brief, caption, brand_id, account_key, campaign_id, assignee, planned_at, status, "
         "post_url, link, checklist, format, request_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (body.title.strip(), body.brief, body.caption, bid, body.account_key, body.campaign_id, body.assignee,
+        (body.title.strip(), body.brief, body.caption, bid, ref["account_key"], ref["campaign_id"], body.assignee,
          _check_dt(body.planned_at), status, body.post_url, body.link, _check_checklist(body.checklist), _fmt(body.format),
          _claude_request_id(request, body.request_id), now_iso(), now_iso()))
     record("content", xid, bid, actor(request), "create", body.title.strip())
@@ -2066,28 +2197,29 @@ def update_content(request: Request, xid: int, body: ContentIn):
             raise HTTPException(403, "Claude chỉ được đưa bài tới 'Chờ duyệt'; người duyệt mới chuyển 'Đã duyệt'/'Đã đăng'")
         if st == "ready":
             require_manager(request)
-            if PLACEHOLDER.search(merged.get("caption") or ""):
-                raise HTTPException(400, "Caption còn chỗ trống [ ]. Điền thông tin đã chốt trước khi duyệt")
-            cl = json.loads(merged.get("checklist") or "[]")
-            if cl and not all(i.get("done") for i in cl):
-                raise HTTPException(400, "Checklist chưa xong")
+            _check_publishable(merged.get("caption"), merged.get("checklist"), _has_body(_find_flow_work("content", xid)))
             data["approved_by"], data["approved_at"] = who, now_iso()
         if st == "posted":
-            if not merged.get("post_url"):
+            if not (merged.get("post_url") or "").strip():
                 raise HTTPException(400, "Dán link bài đã đăng trước khi chọn 'Đã đăng'")
+            if "caption" in data and PLACEHOLDER.search(data["caption"] or ""):
+                raise HTTPException(400, "Caption còn chỗ trống [ ]")
             if not old.get("approved_at"):
                 if user(request)["role"] != "manager":
                     raise HTTPException(400, "Bài chưa được duyệt")
                 data["approved_by"], data["approved_at"] = who, now_iso()
-            data["posted_at"] = now_iso()
+            data["posted_at"] = learning.default_posted_at(merged)
     # sửa caption sau khi đã duyệt -> phải duyệt lại
-    if old["status"] == "ready" and "caption" in data and data["caption"] != old.get("caption") and st in (None, "ready"):
+    reopened = False
+    if old["status"] == "ready" and "caption" in data and (data["caption"] or "") != (old.get("caption") or "") and st in (None, "ready"):
+        reopened = True
         data["status"], data["approved_by"], data["approved_at"] = "review", None, None
         record("content", xid, old["brand_id"], who, "change", "Caption bị sửa sau khi duyệt → quay lại Chờ duyệt")
-    if data.get("account_key"):
-        check_brand(request, _brand_of(data["account_key"]))
-    for k, v in data.items():
-        execute(f"UPDATE contents SET {k}=?, updated_at=? WHERE id=?", (v, now_iso(), xid))
+    _required(data, "title", "status")
+    if data.get("post_url"):
+        data["post_url"] = _check_url(data["post_url"])
+    _check_refs(data, old["brand_id"], old)
+    _update("contents", xid, data)
     _log_changes("content", old, data, who)
     if "format" in data and data["format"] != old.get("format"):
         posts_mod.set_format("content", xid, data["format"])
@@ -2101,6 +2233,8 @@ def update_content(request: Request, xid: int, body: ContentIn):
             hashtags=flow_extra.get("hashtags"), cta=flow_extra.get("cta"),
             fmt=data.get("format") or old.get("format"), who=who,
         )
+    if reopened or (old["status"] == "ready" and data.get("status") in ("idea", "drafting", "review", "changes")):
+        _reopen_work(_find_flow_work("content", xid))
     return get_content(request, xid)
 
 
@@ -2117,16 +2251,16 @@ def save_post_stats(request: Request, xid: int, body: PostStatsIn):
     """Số liệu của một bài đã đăng (lượt xem, tương tác...)."""
     old = _get("contents", xid, request)
     vals = {}
-    for k, v in body.metrics.items():
+    for k, v in _numbers(body.metrics).items():
         k = _norm_metric(k)
         if k in POST_METRICS:
             vals[k] = v
     if not vals:
         raise HTTPException(400, f"Chỉ số nhận: {', '.join(POST_METRICS)}")
     src = _check_enum(body.source, ["manual", "browser", "csv", "api"], "source")
-    for k, v in vals.items():
-        execute(f"UPDATE contents SET {k}=? WHERE id=?", (v, xid))
-    execute("UPDATE contents SET stats_at=?, stats_source=? WHERE id=?", (now_iso(), src, xid))
+    _update("contents", xid, {**vals, "stats_at": now_iso(), "stats_source": src}, stamp=False)
+    # bài đã nối với bài đọc từ kênh: bảng hiệu quả lấy số ở đó, phải sửa cả hai
+    execute(f"UPDATE posts SET {', '.join(k + '=?' for k in vals)} WHERE content_id=?", (*vals.values(), xid))
     record("content", xid, old["brand_id"], actor(request), "change",
            "Cập nhật số liệu bài: " + ", ".join(f"{k}={int(v)}" for k, v in vals.items()))
     return get_content(request, xid)
@@ -2135,15 +2269,17 @@ def save_post_stats(request: Request, xid: int, body: PostStatsIn):
 @app.get("/api/posts/performance")
 def post_performance(request: Request, brand_id: Optional[str] = None, days: int = 30):
     """Bài đã đăng trong N ngày kèm số liệu & tỉ lệ tương tác, xếp theo tương tác."""
-    since = (date.today() - timedelta(days=days)).isoformat()
+    days = _days(days)
+    since = (date.fromisoformat(_today()) - timedelta(days=days - 1)).isoformat()
     p = [since]
-    rows = query(f"SELECT id, title, account_key, campaign_id, planned_at, post_url, format, views, reach, likes, comments, "
+    rows = query(f"SELECT id, title, account_key, campaign_id, COALESCE(posted_at, planned_at) planned_at, post_url, format, views, reach, likes, comments, "
                  f"shares, saves, stats_at, stats_source FROM contents WHERE {ND} AND status='posted' "
-                 f"AND substr(planned_at,1,10) >= ?" + _scope(request, brand_id, "brand_id", p), p)
+                 f"AND substr(COALESCE(posted_at, planned_at),1,10) >= ?" + _scope(request, brand_id, "brand_id", p), p)
     for r in rows:
         eng = sum((r[k] or 0) for k in ("likes", "comments", "shares", "saves"))
         r["engagement"] = eng
-        r["engagement_rate"] = eng / r["views"] if r["views"] else None
+        base = r["views"] if r["views"] is not None else r["reach"]
+        r["engagement_rate"] = eng / base if base else None
         r["hour"] = (r["planned_at"] or "")[11:13]
     with_stats = sorted([r for r in rows if r["stats_at"]], key=lambda r: r["engagement"], reverse=True)
     return {"days": days, "posts": with_stats, "missing_stats": [r for r in rows if not r["stats_at"]]}
@@ -2171,7 +2307,8 @@ def _brand_ids(request, brand_id):
     if brand_id:
         check_brand(request, brand_id)
         return [brand_id]
-    return auth.allowed_brands(request)
+    allowed = auth.allowed_brands(request)
+    return [b["id"] for b in load_brands()] if allowed is None else allowed
 
 
 @app.get("/api/formats")
@@ -2192,7 +2329,7 @@ def format_performance(request: Request, brand_id: Optional[str] = None, days: i
 def list_posts(request: Request, brand_id: Optional[str] = None, days: int = 30, account_key: Optional[str] = None,
                format: Optional[str] = None):
     """Từng bài đã đăng (từ API, file import, hoặc bài trong lịch có số liệu), mới nhất trước."""
-    since = (datetime.now(timezone(timedelta(hours=7))) - timedelta(days=max(1, min(days, 365)))).strftime("%Y-%m-%dT00:00")
+    since = (datetime.now(timezone(timedelta(hours=7))) - timedelta(days=_days(days) - 1)).strftime("%Y-%m-%dT00:00")
     if account_key:
         check_brand(request, _brand_of(account_key))
     rows = posts_mod.rows(_brand_ids(request, brand_id), since, account_key=account_key)
@@ -2282,19 +2419,27 @@ def record_channel_posts(request: Request, body: ChannelPostsIn):
     src = _check_enum(body.source, ["manual", "browser", "csv"], "source")
     if len(body.posts) > 60:
         raise HTTPException(400, "Tối đa 60 bài mỗi lần")
-    saved, rejected = 0, []
+    for p in body.posts:            # kiểm tra hết trước, không lưu một nửa rồi mới báo lỗi
+        try:
+            posts_mod.check_format(p.format)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    saved, rejected, notes = 0, [], []
     for p in body.posts:
         url = (p.url or "").strip()
         if not re.match(r"https?://", url):
+            notes.append(f"Bỏ 1 bài vì link không bắt đầu bằng http(s): {url[:80] or '(trống)'}")
             continue
         d = p.model_dump()
+        for m in posts_mod.METRICS:
+            d[m] = posts_mod._fin(d.get(m))
         d["url"] = url
         d["ext_id"] = posts_mod._norm_url(url) or url
         d["published_at"] = posts_mod._date(p.published_at) if p.published_at else None
-        d["format"] = posts_mod.check_format(p.format) if p.format else None
-        for m in posts_mod.METRICS:
-            if d.get(m) is not None and d[m] < 0:
-                d[m] = None
+        d["format"] = posts_mod.check_format(p.format)
+        if d["published_at"] and d["published_at"][:10] > _today():
+            notes.append(f"{url}: ngày đăng ở tương lai nên đã bỏ ngày")
+            d["published_at"] = None
         # Chốt chặn số vô lý: thích/bình luận/chia sẻ/lưu không thể lớn hơn lượt xem -> bỏ (thường do đọc nhầm số
         # của bài khác trên trang, vd Facebook tải sẵn reel kế tiếp).
         v = d.get("views")
@@ -2305,7 +2450,10 @@ def record_channel_posts(request: Request, body: ChannelPostsIn):
                     d[m] = None
         if posts_mod.upsert(body.account_key, a.brand["id"], a.platform, d, src):
             saved += 1
-    if body.followers is not None and body.followers >= 0:
+            if not (one("SELECT published_at p FROM posts WHERE account_key=? AND (ext_id=? OR url=?) ORDER BY id DESC",
+                        (body.account_key, d["ext_id"], url)) or {}).get("p"):
+                notes.append(f"{url}: chưa có ngày đăng nên chưa hiện trong bảng, gửi lại kèm published_at")
+    if posts_mod._fin(body.followers) is not None:
         save_stat(body.account_key, _today(), "followers", body.followers, src)
     # Ảnh chụp theo ngày cho biểu đồ: tổng lượt xem các bài của kênh (số cộng dồn)
     tv = one("SELECT SUM(views) v, COUNT(views) n FROM posts WHERE account_key=?", (body.account_key,))
@@ -2317,8 +2465,8 @@ def record_channel_posts(request: Request, body: ChannelPostsIn):
     if rejected:
         log("WARN", f"Bỏ số vô lý khi ghi {body.account_key}: " + "; ".join(rejected)[:500])
     return {"ok": True, "saved": saved, "followers": body.followers,
-            "rejected": rejected and ["Số lớn hơn lượt xem nên đã bỏ (có thể đọc nhầm số của bài khác), kiểm tra lại: "
-                                      + x for x in rejected]}
+            "rejected": ["Số lớn hơn lượt xem nên đã bỏ (có thể đọc nhầm số của bài khác), kiểm tra lại: "
+                                      + x for x in rejected] + notes}
 
 
 # ---- Claude đọc số liệu bằng trình duyệt ----
@@ -2377,6 +2525,8 @@ def browser_collect_run(request: Request, body: BrowserCollectRunIn):
         allowed = auth.allowed_brands(request)
         bids = [b["id"] for b in load_brands() if allowed is None or b["id"] in allowed]
     hd = max(0, min(365, body.history_days or 0))
+    if not bids:
+        raise HTTPException(400, "Chưa có dự án nào")
     bids = [b for b in bids if b in accounts.internal_brand_ids()]
     if not bids:
         raise HTTPException(403, "Đồng bộ số liệu tự động đang được nâng cấp, sắp mở cho workspace của bạn")
@@ -2436,7 +2586,7 @@ def format_report_weekly(request: Request, body: BrandOnlyIn):
     s = one("SELECT id FROM schedules WHERE brand_id=? AND title=?", (body.brand_id, FORMAT_REPORT_TITLE))
     on = 1 if body.enabled else 0
     if s:
-        execute("UPDATE schedules SET enabled=?, text=? WHERE id=?", (on, FORMAT_REPORT_TEXT, s["id"]))
+        execute("UPDATE schedules SET enabled=?, text=?, armed_at=? WHERE id=?", (on, FORMAT_REPORT_TEXT, now_iso(), s["id"]))
     elif on:
         execute("INSERT INTO schedules(brand_id, title, text, kind, freq, weekday, time, enabled, created_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?)", (body.brand_id, FORMAT_REPORT_TITLE, FORMAT_REPORT_TEXT, "report",
@@ -2716,6 +2866,7 @@ def create_request(request: Request, body: RequestIn):
             raise HTTPException(400, "Thiếu việc/bài cần Claude làm")
         it = _get(ITEM_TABLE[body.target_type], body.target_id, request)
         body.brand_id = it["brand_id"]
+        _no_open_request(body.target_type, body.target_id)
         text = text or "Làm việc này theo brief."
     if not text:
         raise HTTPException(400, "Nhập nội dung yêu cầu")
@@ -2737,6 +2888,8 @@ def create_request(request: Request, body: RequestIn):
 @app.patch("/api/requests/{rid}")
 def update_request(request: Request, rid: int, body: RequestIn):
     """Claude gọi (qua finish_request) để ghi kết quả."""
+    if not is_claude(request):
+        raise HTTPException(403, "Chỉ Claude ghi kết quả yêu cầu")
     r = one("SELECT * FROM requests WHERE id=?", (rid,))
     if not r:
         raise HTTPException(404)
@@ -2756,8 +2909,10 @@ def update_request(request: Request, rid: int, body: RequestIn):
         if not (data.get("result") or "").strip():
             raise HTTPException(400, "Ghi rõ phiếu đề xuất sản xuất để nhân viên xác nhận")
         log("INFO", f"Yêu cầu #{rid}: Claude đã gửi phiếu đề xuất sản xuất, chờ {r['requested_by'] or 'nhân viên'} xác nhận")
-    for k, v in data.items():
-        execute(f"UPDATE requests SET {k}=?, updated_at=? WHERE id=?", (v, now_iso(), rid))
+    _required(data, "status")
+    if data.get("status") == "done" and not (data.get("result") or r["result"] or "").strip():
+        raise HTTPException(400, "Ghi tóm tắt kết quả (result) trước khi báo xong")
+    _update("requests", rid, data)
     return get_request(request, rid)
 
 
@@ -2791,8 +2946,8 @@ class InspectVideoIn(BaseModel):
 @app.post("/api/media/inspect")
 def inspect_local_video(request: Request, body: InspectVideoIn):
     """MCP inspect_video: kiểm tra độ phân giải, tỷ lệ, FPS, âm thanh, thời lượng của video nguồn."""
-    if not INTERNAL_MODE and not is_claude(request):
-        raise HTTPException(403, "Chỉ dùng trong chế độ nội bộ hoặc qua MCP Claude trên máy chủ")
+    if not is_claude(request):          # nhận đường dẫn file trên máy chủ: chỉ Claude dùng, nhân viên thì tải file lên
+        raise HTTPException(403, "Chỉ Claude trên máy chủ dùng được")
     try:
         return media.inspect_video_file(body.local_path)
     except media.MediaError as e:
@@ -2870,9 +3025,10 @@ def apply_preview(request: Request, rid: int):
     if not r or not r["preview"] or r["status"] != "done":
         raise HTTPException(400, "Chỉ áp dụng được kế hoạch xem trước đã xong")
     check_brand(request, r["brand_id"])
+    if not execute_count("UPDATE requests SET preview=2, updated_at=? WHERE id=? AND preview=1", (now_iso(), rid)):
+        raise HTTPException(409, "Kế hoạch này đã được áp dụng rồi")
     new_request(r["brand_id"], "Áp dụng đúng kế hoạch đã đề xuất ở trên: tạo các chiến dịch/việc/bài như đề xuất.",
                 "followup", actor(request), parent_id=rid)
-    execute("UPDATE requests SET preview=2 WHERE id=?", (rid,))
     return get_request(request, rid)
 
 
@@ -2978,8 +3134,10 @@ class ScheduleIn(BaseModel):
 
 
 def _check_schedule(d):
+    for k in [k for k, v in d.items() if v is None]:
+        d.pop(k)
     if "kind" in d:
-        _check_enum(d["kind"], REQUEST_KINDS, "kind")
+        _check_enum(d["kind"], ["plan", "report", "free", "video"], "kind")
     if "freq" in d:
         _check_enum(d["freq"], ["daily", "weekly", "monthly"], "freq")
     if d.get("time") and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", d["time"]):
@@ -3003,14 +3161,14 @@ def list_schedules(request: Request, brand_id: Optional[str] = None):
 def create_schedule(request: Request, body: ScheduleIn):
     if is_claude(request):
         raise HTTPException(403)
-    check_brand(request, body.brand_id)
+    _need_brand(request, body.brand_id)
     d = _check_schedule(body.model_dump(exclude_unset=True))
     if not (d.get("title") or "").strip() or not (d.get("text") or "").strip():
         raise HTTPException(400, "Nhập tên và nội dung yêu cầu")
-    sid = execute("INSERT INTO schedules(brand_id, title, text, kind, freq, weekday, monthday, time, enabled, created_at) "
-                  "VALUES (?,?,?,?,?,?,?,?,?,?)",
+    sid = execute("INSERT INTO schedules(brand_id, title, text, kind, freq, weekday, monthday, time, enabled, created_at, armed_at) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                   (body.brand_id, d["title"].strip(), d["text"].strip(), d.get("kind", "plan"), d.get("freq", "weekly"),
-                   d.get("weekday", 0), d.get("monthday", 1), d.get("time", "08:00"), d.get("enabled", 1), now_iso()))
+                   d.get("weekday", 0), d.get("monthday", 1), d.get("time", "08:00"), d.get("enabled", 1), now_iso(), now_iso()))
     return one("SELECT * FROM schedules WHERE id=?", (sid,))
 
 
@@ -3022,8 +3180,10 @@ def update_schedule(request: Request, sid: int, body: ScheduleIn):
     check_brand(request, s["brand_id"])
     d = _check_schedule(body.model_dump(exclude_unset=True))
     d.pop("brand_id", None)
-    for k, v in d.items():
-        execute(f"UPDATE schedules SET {k}=? WHERE id=?", (v, sid))
+    _required(d, "title", "text")
+    if (d.get("enabled") and not s["enabled"]) or any(k in d and d[k] != s[k] for k in ("freq", "weekday", "monthday", "time")):
+        d["armed_at"] = now_iso()        # vừa bật/đổi giờ: chỉ tính các lượt từ bây giờ, không chạy bù lượt cũ
+    _update("schedules", sid, d, stamp=False)
     return one("SELECT * FROM schedules WHERE id=?", (sid,))
 
 
@@ -3036,33 +3196,53 @@ def delete_schedule(request: Request, sid: int):
     return {"ok": True}
 
 
-def run_due_schedules():
-    """Gọi mỗi phút: tạo yêu cầu cho các lịch đến giờ (giờ Việt Nam)."""
-    now = datetime.now(timezone(timedelta(hours=7)))
-    today, hm = now.date().isoformat(), now.strftime("%H:%M")
+SCHEDULE_CATCHUP_DAYS = 7      # máy tắt/ngủ đúng giờ: mở lại trong vòng 7 ngày thì chạy bù lượt gần nhất
+
+
+def _last_due(s, now):
+    """Lượt gần nhất đáng lẽ đã chạy (giờ Việt Nam)."""
+    hh, mm = map(int, s["time"].split(":"))
+    for back in range(SCHEDULE_CATCHUP_DAYS + 1):
+        d = (now - timedelta(days=back)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if d > now or (s["freq"] == "weekly" and d.weekday() != (s["weekday"] or 0)) \
+                or (s["freq"] == "monthly" and d.day != (s["monthday"] or 1)):
+            continue
+        return d
+    return None
+
+
+def run_due_schedules(now=None):
+    """Gọi mỗi phút: tạo yêu cầu cho các lịch đến giờ (giờ Việt Nam), kể cả lượt bị lỡ do máy tắt."""
+    now = now or datetime.now(VN)
     for s in query("SELECT * FROM schedules WHERE enabled=1"):
-        if s["last_run"] == today or hm < s["time"]:
-            continue
-        if s["freq"] == "weekly" and now.weekday() != (s["weekday"] or 0):
-            continue
-        if s["freq"] == "monthly" and now.day != (s["monthday"] or 1):
-            continue
-        execute("UPDATE schedules SET last_run=? WHERE id=?", (today, s["id"]))
-        if get_brand(s["brand_id"]) and s["brand_id"] in accounts.internal_brand_ids():
-            new_request(s["brand_id"], s["text"], s["kind"], f"Lịch tự động: {s['title']}", schedule_id=s["id"])
+        try:
+            due = _last_due(s, now)
+            if not due or due.date().isoformat() <= (s["last_run"] or ""):
+                continue
+            armed = datetime.fromisoformat(s["armed_at"] or s["created_at"])
+            if due < (armed if armed.tzinfo else armed.replace(tzinfo=timezone.utc)):
+                continue
+            if get_brand(s["brand_id"]) and s["brand_id"] in accounts.internal_brand_ids():
+                new_request(s["brand_id"], s["text"], s["kind"], f"Lịch tự động: {s['title']}", schedule_id=s["id"])
+                execute("UPDATE schedules SET last_run=? WHERE id=?", (due.date().isoformat(), s["id"]))
+        except Exception as e:  # noqa: BLE001 — một lịch hỏng không được chặn các lịch khác
+            log("ERROR", f"Lịch định kỳ #{s['id']} lỗi: {e!r}")
 
 
 # =====================================================================
 # Số liệu kênh
 # =====================================================================
 
-CUMULATIVE = {"followers", "media_count", "views_total"}     # còn lại là chỉ số theo ngày
+CUMULATIVE = {"followers", "media_count", "views_total", "likes_total"}     # còn lại là chỉ số theo ngày
 
 
 def _norm_metric(name):
     """'Video Views' -> 'video_views'; một số tên quen thuộc đổi về tên chuẩn."""
-    m = re.sub(r"[^0-9a-z]+", "_", (name or "").strip().lower()).strip("_")
-    return {"follower": "followers", "followers_count": "followers", "subscribers": "followers",
+    m = posts_mod._key(name)
+    return {"tong_nguoi_theo_doi": "followers", "so_nguoi_theo_doi": "followers", "total_followers": "followers",
+            "so_luot_xem": "views", "luot_xem_video": "views", "thich": "likes", "so_luot_thich": "likes",
+            "luot_binh_luan": "comments", "luot_chia_se": "shares", "luot_luu": "saves", "luot_tiep_can": "reach",
+            "follower": "followers", "followers_count": "followers", "subscribers": "followers",
             "nguoi_theo_doi": "followers", "luot_xem": "views", "video_views": "views",
             "page_post_engagements": "engagements", "luot_thich": "likes", "binh_luan": "comments",
             "chia_se": "shares", "luu": "saves", "tiep_can": "reach"}.get(m, m)
@@ -3082,7 +3262,10 @@ def record_stats(request: Request, body: StatsIn):
     check_brand(request, _brand_of(body.account_key))
     if not body.metrics:
         raise HTTPException(400, "Chưa có số liệu nào")
+    _numbers(body.metrics)
     day = _check_date(body.day, "day") or _today()
+    if day > _today():
+        raise HTTPException(400, "Ngày số liệu không được ở tương lai")
     src = _check_enum(body.source, ["manual", "browser", "csv"], "source")
     for m, v in body.metrics.items():
         save_stat(body.account_key, day, _norm_metric(m), v, src)
@@ -3117,7 +3300,7 @@ def record_daily_stats(request: Request, body: DailyStatsIn):
             skipped.append(r.day)
             continue
         for m, v in r.metrics.items():
-            if v is None or v < 0:
+            if posts_mod._fin(v) is None:
                 continue
             save_stat(body.account_key, day, _norm_metric(m), v, src)
             saved += 1
@@ -3134,25 +3317,9 @@ def delete_stat(request: Request, account_key: str, day: str, metric: str):
     return {"ok": True}
 
 
-def _parse_day(s):
-    s = (s or "").strip()
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d", "%m/%d/%Y"):
-        try:
-            return datetime.strptime(s, fmt).date().isoformat()
-        except ValueError:
-            pass
-    return None
-
-
-def _num(s):
-    s = (s or "").strip().replace(" ", "")
-    if not s:
-        return None
-    s = s.replace(",", "") if re.fullmatch(r"-?[\d,]+(\.\d+)?", s) else s.replace(".", "").replace(",", ".")
-    try:
-        return float(s)
-    except ValueError:
-        return None
+def _parse_day(s, dayfirst=True):
+    d = posts_mod._date(s, dayfirst)
+    return d[:10] if d else None
 
 
 @app.post("/api/stats/import")
@@ -3162,30 +3329,29 @@ async def import_stats(request: Request, account_key: str = Form(...), file: Upl
         raise HTTPException(400, f"Tài khoản không tồn tại: {account_key}")
     check_brand(request, _brand_of(account_key))
     raw = await file.read()
-    text = raw.decode("utf-8-sig", errors="replace")
     try:
-        dialect = csv.Sniffer().sniff(text[:2000], delimiters=",;\t")
-    except csv.Error:
-        dialect = "excel"
-    rows = list(csv.reader(io.StringIO(text), dialect=dialect))
+        rows = posts_mod.csv_rows(raw.decode("utf-8-sig", errors="replace"))
+    except csv.Error as e:
+        raise HTTPException(400, f"File không phải CSV hợp lệ: {e}")
     if len(rows) < 2:
         raise HTTPException(400, "File trống hoặc không có dòng dữ liệu")
     header = [h.strip() for h in rows[0]]
-    day_col = next((i for i, h in enumerate(header) if _norm_metric(h) in ("date", "day", "ngay", "time")), None)
+    day_col = next((i for i, h in enumerate(header) if _norm_metric(h) in ("date", "day", "ngay", "time", "thoi_gian")), None)
     if day_col is None:
         raise HTTPException(400, f"Không thấy cột ngày (date/day/ngày). Các cột: {', '.join(header)}")
-    saved, bad = 0, 0
+    dayfirst = posts_mod.day_first(r[day_col] for r in rows[1:] if len(r) > day_col)
+    saved, bad, today = 0, 0, _today()
     for r in rows[1:]:
         if len(r) <= day_col:
             continue
-        day = _parse_day(r[day_col])
-        if not day:
+        day = _parse_day(r[day_col], dayfirst)
+        if not day or day > today:
             bad += 1
             continue
         for i, h in enumerate(header):
-            if i == day_col or i >= len(r):
+            if i == day_col or i >= len(r) or not _norm_metric(h):
                 continue
-            v = _num(r[i])
+            v = posts_mod._num(r[i])
             if v is not None:
                 save_stat(account_key, day, _norm_metric(h), v, "csv")
                 saved += 1
@@ -3196,7 +3362,7 @@ async def import_stats(request: Request, account_key: str = Form(...), file: Upl
 @app.get("/api/stats")
 def stats(request: Request, days: int = 30, metric: Optional[str] = None, account_key: Optional[str] = None,
           brand_id: Optional[str] = None):
-    since = (date.today() - timedelta(days=days)).isoformat()
+    since = (date.fromisoformat(_today()) - timedelta(days=_days(days, 3650) - 1)).isoformat()
     sql = "SELECT * FROM stats WHERE day >= ?"
     params = [since]
     if metric:
@@ -3206,13 +3372,7 @@ def stats(request: Request, days: int = 30, metric: Optional[str] = None, accoun
         check_brand(request, _brand_of(account_key))
         sql += " AND account_key=?"
         params.append(account_key)
-    if brand_id:
-        check_brand(request, brand_id)
-    sql += _acc_filter("account_key", brand_id, params)
-    allowed = auth.allowed_brands(request)
-    if allowed is not None and not brand_id and not account_key:     # chỉ số của các dự án được xem
-        sql += f" AND substr(account_key, 1, instr(account_key, ':') - 1) IN ({','.join('?' * len(allowed)) or 'NULL'})"
-        params.extend(sorted(allowed))
+    sql += _acc_scope(request, brand_id, "account_key", params)
     return query(sql + " ORDER BY day", params)
 
 
@@ -3225,14 +3385,15 @@ def _period(rows):
             "last_day": rows[-1]["day"], "source": rows[-1]["source"]}
 
 
-def _anomalies(brand_id):
+def _anomalies(request, brand_id):
     """Giá trị bất thường trong 14 ngày gần đây: chỉ số theo ngày > 3 lần trung bình, follower giảm > 5%/ngày."""
-    since = (date.today() - timedelta(days=28)).isoformat()
+    t = date.fromisoformat(_today())
+    since = (t - timedelta(days=28)).isoformat()
     p = [since]
     series = {}
-    for r in query("SELECT * FROM stats WHERE day >= ?" + _acc_filter("account_key", brand_id, p) + " ORDER BY day", p):
+    for r in query("SELECT * FROM stats WHERE day >= ?" + _acc_scope(request, brand_id, "account_key", p) + " ORDER BY day", p):
         series.setdefault((r["account_key"], r["metric"]), []).append(r)
-    out, recent = [], (date.today() - timedelta(days=14)).isoformat()
+    out, recent = [], (t - timedelta(days=14)).isoformat()
     for (k, m), rows in series.items():
         for i, r in enumerate(rows):
             if r["day"] < recent or i == 0:
@@ -3255,12 +3416,13 @@ def report(request: Request, days: int = 7, brand_id: Optional[str] = None):
     Chỉ số cộng dồn (follower...): đầu kỳ, cuối kỳ, mức tăng. Chỉ số theo ngày (lượt xem, thích...): tổng & trung bình/ngày."""
     if brand_id:
         check_brand(request, brand_id)
-    t = date.today()
-    since = (t - timedelta(days=days)).isoformat()
-    prev_since = (t - timedelta(days=2 * days)).isoformat()
+    days = _days(days)
+    t = date.fromisoformat(_today())
+    since = (t - timedelta(days=days - 1)).isoformat()                 # đúng `days` ngày gồm hôm nay
+    prev_since = (t - timedelta(days=2 * days - 1)).isoformat()        # `days` ngày liền trước đó
     p = [prev_since]
     cur, prev = {}, {}
-    for r in query("SELECT * FROM stats WHERE day >= ?" + _acc_filter("account_key", brand_id, p) + " ORDER BY day", p):
+    for r in query("SELECT * FROM stats WHERE day >= ?" + _acc_scope(request, brand_id, "account_key", p) + " ORDER BY day", p):
         (cur if r["day"] >= since else prev).setdefault((r["account_key"], r["metric"]), []).append(r)
     metrics = []
     for key, rows in cur.items():
@@ -3277,13 +3439,13 @@ def report(request: Request, days: int = 7, brand_id: Optional[str] = None):
                         change_pct=((c["total"] - pr["total"]) / pr["total"]) if pr and pr["total"] else None)
         metrics.append(item)
     p = [since]
-    posted = query(f"SELECT account_key, COUNT(*) n FROM contents WHERE {ND} AND status='posted' AND substr(planned_at,1,10) >= ?"
-                   + _acc_filter("account_key", brand_id, p) + " GROUP BY account_key", p)
-    p = [since] + ([brand_id] if brand_id else [])
+    posted = query(f"SELECT account_key, COUNT(*) n FROM contents WHERE {ND} AND status='posted' "
+                   "AND substr(COALESCE(posted_at, planned_at),1,10) >= ?" + _scope(request, brand_id, "brand_id", p) + " GROUP BY account_key", p)
+    p = [datetime.fromisoformat(since).replace(tzinfo=VN).astimezone(timezone.utc).isoformat()]
     tasks_done = one(f"SELECT COUNT(*) n FROM tasks WHERE {ND} AND status='done' AND updated_at >= ?"
-                     + (" AND brand_id=?" if brand_id else ""), p)["n"]
+                     + _scope(request, brand_id, "brand_id", p), p)["n"]
     return {"days": days, "since": since, "metrics": sorted(metrics, key=lambda x: (x["account_key"], x["metric"])),
-            "posted": posted, "tasks_done": tasks_done, "anomalies": _anomalies(brand_id)}
+            "posted": posted, "tasks_done": tasks_done, "anomalies": _anomalies(request, brand_id)}
 
 
 # =====================================================================
@@ -3309,11 +3471,11 @@ def overview(request: Request, brand_id: Optional[str] = None):
     upcoming = query(f"SELECT * FROM contents WHERE {ND} AND status NOT IN ('posted','cancelled') AND planned_at >= ?" + bf +
                      " ORDER BY planned_at LIMIT 8", [t.isoformat()] + bp)
     to_review = query(f"SELECT * FROM contents WHERE {ND} AND status='review'" + bf + " ORDER BY planned_at", bp)
-    need_post_stats = query(f"SELECT id, title, account_key, planned_at FROM contents WHERE {ND} AND status='posted' "
-                            f"AND stats_at IS NULL AND planned_at < ? AND planned_at >= ?" + bf + " ORDER BY planned_at",
+    need_post_stats = query(f"SELECT id, title, account_key, COALESCE(posted_at, planned_at) planned_at FROM contents WHERE {ND} AND status='posted' "
+                            f"AND stats_at IS NULL AND COALESCE(posted_at, planned_at) < ? AND COALESCE(posted_at, planned_at) >= ?" + bf + " ORDER BY planned_at",
                             [(t - timedelta(days=1)).isoformat(), (t - timedelta(days=14)).isoformat()] + bp)
     p = []
-    af = _acc_filter("account_key", brand_id, p)
+    af = _acc_scope(request, brand_id, "account_key", p)
     followers = query("SELECT s.account_key, s.value, s.day FROM stats s JOIN "
                       "(SELECT account_key, MAX(day) d FROM stats WHERE metric='followers'" + af +
                       " GROUP BY account_key) m ON s.account_key=m.account_key AND s.day=m.d WHERE s.metric='followers'", p)
@@ -3361,7 +3523,7 @@ def agency(request: Request):
             "week_planned": g(f"SELECT COUNT(*) n FROM contents WHERE brand_id=? AND {ND} AND status!='cancelled' "
                               f"AND planned_at >= ? AND planned_at < ?", [ws.isoformat(), we.isoformat()]),
             "week_posted": g(f"SELECT COUNT(*) n FROM contents WHERE brand_id=? AND {ND} AND status='posted' "
-                             f"AND planned_at >= ? AND planned_at < ?", [ws.isoformat(), we.isoformat()]),
+                             f"AND COALESCE(posted_at, planned_at) >= ? AND COALESCE(posted_at, planned_at) < ?", [ws.isoformat(), we.isoformat()]),
             "requests_open": g("SELECT COUNT(*) n FROM requests WHERE brand_id=? AND status IN ('pending','processing')"),
             "stale_channels": sum(1 for k, a in adapters.items() if a.brand["id"] == bid and not a.uses_api
                                   and (last.get(k) or "") < stale_before),
@@ -3381,7 +3543,7 @@ def my_work(request: Request, name: Optional[str] = None):
     sc = _scope(request, None, "t.brand_id", p)
     tasks = query(TASK_SELECT + " AND t.assignee=? AND t.status!='done'" + sc +
                   " ORDER BY t.due_date IS NULL, t.due_date", p)
-    p = [who, (date.today() + timedelta(days=7)).isoformat()]
+    p = [who, (date.fromisoformat(_today()) + timedelta(days=8)).isoformat()]
     sc = _scope(request, None, "x.brand_id", p)
     contents = _with_warn(query(CONTENT_SELECT + " AND x.assignee=? AND x.status NOT IN ('posted','cancelled') "
                                 "AND (x.planned_at IS NULL OR x.planned_at < ?)" + sc + " ORDER BY x.planned_at", p))
@@ -3408,7 +3570,8 @@ def logs(request: Request, limit: int = 200):
 
 @app.post("/api/jobs/{name}/run")
 def run_job(request: Request, name: str):
-    require_admin(request)
+    if not (is_claude(request) and name in ("stats", "posts")):      # Claude được nhờ lấy số liệu API
+        require_admin(request)
     if name not in jobs.JOBS:
         raise HTTPException(404)
     return jobs.JOBS[name]()
@@ -3437,6 +3600,13 @@ def backup_restore(request: Request, body: RestoreIn):
         backup.restore(body.name)
     except FileNotFoundError:
         raise HTTPException(404, "Không có bản sao lưu này")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    accounts.ensure_schema()
+    billing.ensure_schema()
+    for m in (ai, media, oauth, learning, gdrive, workflow):      # bản cũ có thể thiếu bảng/cột mới
+        m._schema_done = False
+        m.ensure_schema()
     return {"ok": True}
 
 
@@ -3656,8 +3826,9 @@ def _iv_images(iv):
     return out[-2:]
 
 
-def _iv_next(request, iv, finish=False):
-    """Hỏi AI câu tiếp theo (hoặc hồ sơ cuối cùng)."""
+def _iv_next(request, iv, finish=False, save=None):
+    """Hỏi AI câu tiếp theo (hoặc hồ sơ cuối cùng). save: câu trả lời vừa nhập, chỉ ghi khi AI chạy được
+    (AI lỗi thì người dùng bấm lại, không bị ghi trùng câu)."""
     try:
         r = ai.run(iv["workspace_id"], iv["user_id"], "interview", ai.INTERVIEW_SYSTEM,
                    ai.interview_content(iv, finish=finish, images=_iv_images(iv)), ai.INTERVIEW_SCHEMA, effort="low",
@@ -3674,10 +3845,10 @@ def _iv_next(request, iv, finish=False):
         if not prof["profile_md"].strip():
             if finish:
                 raise HTTPException(400, "AI chưa lập được hồ sơ, bấm Kết thúc lần nữa.")
-            return _iv_next(request, iv, finish=True)
-        return _iv_save(iv["id"], status="review", current=None, profile=json.dumps(prof, ensure_ascii=False))
+            return _iv_next(request, iv, finish=True, save=save)
+        return _iv_save(iv["id"], status="review", current=None, profile=json.dumps(prof, ensure_ascii=False), **(save or {}))
     q = ai.clean_question(r)
-    return _iv_save(iv["id"], status="draft", current=json.dumps(q, ensure_ascii=False), profile=None)
+    return _iv_save(iv["id"], status="draft", current=json.dumps(q, ensure_ascii=False), profile=None, **(save or {}))
 
 
 @app.get("/api/interview")
@@ -3756,8 +3927,7 @@ def interview_answer(request: Request, iid: int, body: IvAnswerIn):
                 _ai_err(e)
     if q.get("key") == "name":                                   # câu 2 cố định: website (không tốn lượt AI)
         return _iv_out(_iv_save(iid, current=json.dumps(ai.WEBSITE_QUESTION, ensure_ascii=False), **fields))
-    iv = _iv_save(iid, **fields)
-    return _iv_out(_iv_next(request, iv, finish=len(qa) >= ai.MAX_QUESTIONS))
+    return _iv_out(_iv_next(request, {**iv, **fields}, finish=len(qa) >= ai.MAX_QUESTIONS, save=fields))
 
 
 @app.post("/api/interview/{iid}/back")
@@ -4047,6 +4217,37 @@ def _work_get(request, wid_):
     return w
 
 
+def _cur_version(w, vs):
+    """Bản đang hiển thị: bản đã chốt, không có thì bản cuối."""
+    return next((v for v in vs if v["n"] == w["approved_version"]), None) or (vs[-1] if vs else None)
+
+
+def _has_body(w):
+    d = (_cur_version(w, json.loads(w["versions"] or "[]")) or {}).get("data") or {} if w else {}
+    return bool(d.get("script") or d.get("slides"))
+
+
+def _full_caption(d):
+    return d["caption"] + ("\n\n" + " ".join(d["hashtags"]) if d["hashtags"] else "")
+
+
+def _reopen_work(w):
+    """Bỏ chốt: bản đã chốt vẫn phải là bản đang hiển thị (đưa lên cuối nếu có bản mới hơn)."""
+    if not w or w["status"] != "approved":
+        return
+    vs = json.loads(w["versions"] or "[]")
+    v = _cur_version(w, vs)
+    if v and v is not vs[-1]:
+        vs.append({**v, "n": vs[-1]["n"] + 1})
+    execute("UPDATE ai_works SET status='review', versions=?, approved_version=NULL, approved_by=NULL, approved_at=NULL, updated_at=? "
+            "WHERE id=?", (json.dumps(vs, ensure_ascii=False), now_iso(), w["id"]))
+
+
+def _work_not_running(w):
+    if w and w["status"] == "running":
+        raise HTTPException(409, "AI đang viết bài này, đợi xong rồi sửa")
+
+
 def _work_out(w, full=True):
     vs = json.loads(w["versions"] or "[]")
     o = {k: w[k] for k in ("id", "brand_id", "content_id", "kind", "length", "title", "request", "status", "approved_version",
@@ -4105,18 +4306,21 @@ def _work_generate(w, feedback, who, uid):
     def go():
         try:
             d = ai.run(ws, uid, "work_" + w["kind"], ai.WORK_SYSTEM, content, ai.WORK_SCHEMA, effort="medium")
-            cur = json.loads(one("SELECT versions FROM ai_works WHERE id=?", (w["id"],))["versions"])
+            row = one("SELECT versions FROM ai_works WHERE id=? AND status='running'", (w["id"],))
+            if not row:                      # việc đã bị xóa trong lúc AI viết
+                return
+            cur = json.loads(row["versions"])
             cur.append({"n": len(cur) + 1, "data": ai.clean_work(d, w["kind"]), "feedback": feedback or "",
                         "created_at": now_iso(), "created_by": who})
-            execute("UPDATE ai_works SET status='review', versions=?, error=NULL, updated_at=? WHERE id=?",
+            execute("UPDATE ai_works SET status='review', versions=?, error=NULL, updated_at=? WHERE id=? AND status='running'",
                     (json.dumps(cur, ensure_ascii=False), now_iso(), w["id"]))
             record("work", w["id"], w["brand_id"], "AI", "comment", f"AI viết xong bản {len(cur)}")
         except ai.AIError as e:
-            execute("UPDATE ai_works SET status=?, error=?, updated_at=? WHERE id=?",
+            execute("UPDATE ai_works SET status=?, error=?, updated_at=? WHERE id=? AND status='running'",
                     ("review" if vs else "error", str(e), now_iso(), w["id"]))
         except Exception as e:  # noqa: BLE001
             log("ERROR", f"AI work {w['id']}: {e!r}")
-            execute("UPDATE ai_works SET status=?, error=?, updated_at=? WHERE id=?",
+            execute("UPDATE ai_works SET status=?, error=?, updated_at=? WHERE id=? AND status='running'",
                     ("review" if vs else "error", "Lỗi không mong muốn, thử lại sau.", now_iso(), w["id"]))
     threading.Thread(target=go, daemon=True).start()
 
@@ -4124,6 +4328,7 @@ def _work_generate(w, feedback, who, uid):
 class WorkIn(BaseModel):
     brand_id: Optional[str] = None
     content_id: Optional[int] = None
+    task_id: Optional[int] = None
     kind: Optional[str] = None
     length: str = "medium"
     request: str = ""
@@ -4143,6 +4348,8 @@ def create_work(request: Request, body: WorkIn):
         raise HTTPException(400, "Chọn dự án")
     check_brand(request, bid)
     _raw_brand(bid)
+    if body.task_id and _get("tasks", body.task_id, request)["brand_id"] != bid:
+        raise HTTPException(400, "Việc này thuộc dự án khác")
     if not ai.enabled():
         raise HTTPException(400, "Máy chủ chưa bật Claude API (thiếu ANTHROPIC_API_KEY).")
     kind = body.kind or (_FMT_KIND.get(c["format"], "caption") if c else "caption")
@@ -4158,9 +4365,9 @@ def create_work(request: Request, body: WorkIn):
         ai.check_quota(ws)
     except ai.AIError as e:
         _ai_err(e)
-    wid_ = execute("INSERT INTO ai_works(workspace_id, brand_id, content_id, kind, length, title, request, status, created_by, "
-                   "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                   (ws, bid, c["id"] if c else None, kind, length, title, req, "running", actor(request), now_iso(), now_iso()))
+    wid_ = execute("INSERT INTO ai_works(workspace_id, brand_id, content_id, task_id, kind, length, title, request, status, created_by, "
+                   "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (ws, bid, c["id"] if c else None, body.task_id, kind, length, title, req, "running", actor(request), now_iso(), now_iso()))
     record("work", wid_, bid, actor(request), "create", title)
     if c:
         record("content", c["id"], bid, actor(request), "comment", f"Giao AI viết ({ai.WORK_KINDS[kind]}) — việc AI #{wid_}")
@@ -4207,7 +4414,8 @@ def redo_work(request: Request, wid_: int, body: RedoIn):
         ai.check_quota(w["workspace_id"])
     except ai.AIError as e:
         _ai_err(e)
-    execute("UPDATE ai_works SET status='running', error=NULL, updated_at=? WHERE id=?", (now_iso(), wid_))
+    if not execute_count("UPDATE ai_works SET status='running', error=NULL, updated_at=? WHERE id=? AND status=?", (now_iso(), wid_, w["status"])):
+        raise HTTPException(409, "AI đang viết, chờ xong đã")
     record("work", wid_, w["brand_id"], actor(request), "comment", "Yêu cầu làm lại" + (f": {fb}" if fb else ""))
     _work_generate(one("SELECT * FROM ai_works WHERE id=?", (wid_,)), fb, actor(request), user(request).get("id"))
     return _work_out(one("SELECT * FROM ai_works WHERE id=?", (wid_,)))
@@ -4233,17 +4441,17 @@ def approve_work(request: Request, wid_: int, body: ApproveIn):
         v["data"] = ai.clean_work({**v["data"], **body.data}, w["kind"])
         v["edited_by"] = actor(request)
     who = actor(request)
+    c = one("SELECT * FROM contents WHERE id=? AND deleted_at IS NULL", (w["content_id"],)) if w["content_id"] else None
+    d = v["data"]
+    _check_publishable(d.get("caption"), c and c["status"] not in ("posted", "cancelled") and c["checklist"],
+                       bool(d.get("script") or d.get("slides")), (d.get("hook"), d.get("cta")))
     execute("UPDATE ai_works SET status='approved', versions=?, approved_version=?, approved_by=?, approved_at=?, updated_at=? "
             "WHERE id=?", (json.dumps(vs, ensure_ascii=False), n, who, now_iso(), now_iso(), wid_))
     record("work", wid_, w["brand_id"], who, "comment", f"Đã chốt bản {n}")
-    if w["content_id"]:
-        c = one("SELECT * FROM contents WHERE id=? AND deleted_at IS NULL", (w["content_id"],))
-        if c and c["status"] not in ("posted", "cancelled"):
-            d = v["data"]
-            cap = d["caption"] + ("\n\n" + " ".join(d["hashtags"]) if d["hashtags"] else "")
-            st = "ready" if c["status"] in ("idea", "drafting", "review", "changes") else c["status"]
-            execute("UPDATE contents SET caption=?, status=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?",
-                    (cap, st, who, now_iso(), now_iso(), c["id"]))
+    if c:
+        if c["status"] not in ("posted", "cancelled"):
+            execute("UPDATE contents SET caption=?, status='ready', approved_by=?, approved_at=?, updated_at=? WHERE id=?",
+                    (_full_caption(d), who, now_iso(), now_iso(), c["id"]))
             record("content", c["id"], c["brand_id"], who, "comment", f"Chốt nội dung AI (việc #{wid_}, bản {n}) → caption + Đã duyệt")
     return _work_out(one("SELECT * FROM ai_works WHERE id=?", (wid_,)))
 
@@ -4254,8 +4462,10 @@ def unapprove_work(request: Request, wid_: int):
     w = _work_get(request, wid_)
     if w["status"] != "approved":
         raise HTTPException(400, "Việc chưa chốt")
-    execute("UPDATE ai_works SET status='review', approved_version=NULL, approved_by=NULL, approved_at=NULL, updated_at=? WHERE id=?",
-            (now_iso(), wid_))
+    _reopen_work(w)
+    if w["content_id"] and execute_count("UPDATE contents SET status='review', approved_by=NULL, approved_at=NULL, updated_at=? "
+                                         "WHERE id=? AND status='ready' AND deleted_at IS NULL", (now_iso(), w["content_id"])):
+        record("content", w["content_id"], w["brand_id"], actor(request), "change", "Bỏ chốt nội dung → bài quay lại Chờ duyệt")
     record("work", wid_, w["brand_id"], actor(request), "comment", "Bỏ chốt")
     return _work_out(one("SELECT * FROM ai_works WHERE id=?", (wid_,)))
 
@@ -4408,7 +4618,7 @@ def create_media_job(request: Request, body: MediaJobIn):
     cid = body.content_id
     title = (body.title or "").strip()[:140]
     script_text = (body.script_text or "").strip()[:6000]
-    scenes = body.scenes or []
+    scenes = [x for x in body.scenes or [] if isinstance(x, dict)]
     cfg_in = dict(body.config or {})
 
     if body.work_id:
@@ -4431,13 +4641,14 @@ def create_media_job(request: Request, body: MediaJobIn):
         if d.get("cta") and not cfg_in.get("cta_text"):
             cfg_in["cta_text"] = d["cta"][:140]
         if scenes and "duration" not in cfg_in and body.kind == "video":
-            tot = sum(int(sc.get("seconds") or 4) for sc in scenes)
+            tot = sum(media._int(sc.get("seconds")) or 4 for sc in scenes)
             cfg_in["duration"] = min(media.DURATIONS, key=lambda x: abs(x - tot))
 
     if not bid:
         raise HTTPException(400, "Chọn dự án")
     check_brand(request, bid)
     _raw_brand(bid)
+    cid = _check_refs({"content_id": cid}, bid)["content_id"]
     if not title:
         title = ("Giọng đọc" if body.kind == "voice" else "Video") + " mới"
     if body.kind == "voice" and not script_text:
@@ -4529,12 +4740,17 @@ def _start_media_run(request, j, q, feedback):
         raise HTTPException(400, str(e))
     credits_needed = int(q["total_credits"])
     hold_id = None
+    # giành quyền chạy trước: bấm 2 lần liền nhau chỉ 1 lượt được chạy
+    if not execute_count("UPDATE media_jobs SET status='running', progress='Đang khởi chạy…', updated_at=? WHERE id=? AND status=?",
+                         (now_iso(), j["id"], j["status"])):
+        raise HTTPException(409, "Việc này đang chạy rồi")
     if credits_needed > 0:
         ver_next = len(json.loads(j["versions"] or "[]")) + 1
         note = f"Tạo {'giọng đọc' if j['kind'] == 'voice' else 'video'} #{j['id']} (bản {ver_next}, {cfg['duration']}s)"
         try:
             hold_id = billing.hold(j["workspace_id"], credits_needed, ref=f"media:{j['id']}:v{ver_next}", note=note, actor=actor(request))
         except billing.NotEnoughCredit:
+            execute("UPDATE media_jobs SET status=?, progress=? WHERE id=?", (j["status"], j["progress"], j["id"]))
             bal = billing.balance(j["workspace_id"])
             raise HTTPException(402, f"Không đủ credit (cần {credits_needed}, hiện có {bal}). Mua thêm credit ở mục Thanh toán.")
     execute(
@@ -4716,7 +4932,7 @@ def brand_oauth_start(request: Request, bid: str, platform: str):
 def oauth_callback(platform: str, code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
     from fastapi.responses import HTMLResponse, RedirectResponse
     if error:
-        return HTMLResponse(f"<h3>Không kết nối được {platform}</h3><p>{error}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
+        return HTMLResponse(f"<h3>Không kết nối được {escape(platform)}</h3><p>{escape(error)}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
     if not code or not state:
         return HTMLResponse("<h3>Thiếu mã ủy quyền (code/state)</h3><a href='/'>Quay lại SocialHub</a>", status_code=400)
     try:
@@ -4725,8 +4941,8 @@ def oauth_callback(platform: str, code: Optional[str] = None, state: Optional[st
             oauth.sync_connection(conn_row["brand_id"], platform)
         except Exception:
             pass
-    except oauth.OAuthError as e:
-        return HTMLResponse(f"<h3>Lỗi kết nối {platform}</h3><p>{e}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
+    except (oauth.OAuthError, httpx.HTTPError) as e:
+        return HTMLResponse(f"<h3>Lỗi kết nối {escape(platform)}</h3><p>{escape(str(e))}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
     return RedirectResponse(url=f"/?oauth=ok&platform={platform}&brand={conn_row['brand_id']}", status_code=302)
 
 
@@ -4736,7 +4952,7 @@ def brand_oauth_sync(request: Request, bid: str, platform: str):
     check_brand(request, bid)
     try:
         res = oauth.sync_connection(bid, platform)
-    except oauth.OAuthError as e:
+    except (oauth.OAuthError, httpx.HTTPError) as e:
         raise HTTPException(400, str(e))
     record("brand", 0, bid, actor(request), "comment", f"Đồng bộ OAuth {platform}: {res['posts_synced']} bài")
     return res
@@ -4760,10 +4976,16 @@ class MarkPostedIn(BaseModel):
 def mark_content_posted_api(request: Request, cid: int, body: MarkPostedIn):
     require_manager(request)
     c = _get("contents", cid, request)
-    url = (body.post_url or "").strip()
-    if url and not re.match(r"^https?://", url, re.I):
-        url = "https://" + url
-    res = learning.mark_content_posted(cid, url, body.posted_at)
+    if c["status"] == "cancelled":
+        raise HTTPException(400, "Bài đã hủy, mở lại bài trước khi đánh dấu Đã đăng")
+    url = _check_url(body.post_url)
+    if not url and not c.get("post_url"):
+        raise HTTPException(400, "Dán link bài đã đăng")
+    when = _check_dt(body.posted_at)
+    if when and when > _now_vn():
+        raise HTTPException(400, "Giờ đăng không được ở tương lai")
+    res = learning.mark_content_posted(cid, url, when, actor(request))
+    _sync_tasks_from_content(c, actor(request))
     record("content", cid, c["brand_id"], actor(request), "change",
            "Đánh dấu Đã đăng" + (f" ({url})" if url else "") + (f" · khớp bài #{res['linked_post_id']}" if res["linked_post_id"] else ""))
     return res
@@ -4906,7 +5128,7 @@ def _flow_load(request, item_type, item_id):
         c = item
     w = _find_flow_work(item_type, item_id, c["id"] if c else None)
     vs = json.loads(w["versions"] or "[]") if w else []
-    cur_v = next((x for x in vs if x["n"] == (w["approved_version"] or (vs[-1]["n"] if vs else 0))), None) if w else None
+    cur_v = _cur_version(w, vs) if w else None
     data = (cur_v or {}).get("data") or {
         "title": item["title"],
         "hook": "",
@@ -4952,7 +5174,19 @@ def _flow_load(request, item_type, item_id):
     }
 
 
+def _reopen_flow(st, wid_, who):
+    """Nội dung bị sửa sau khi duyệt: việc AI và bài quay lại Chờ duyệt (bài đã đăng thì giữ nguyên)."""
+    c = st["content"]
+    if c and c["status"] == "posted":
+        return
+    _reopen_work(one("SELECT * FROM ai_works WHERE id=?", (wid_,)))
+    if c and execute_count("UPDATE contents SET status='review', approved_by=NULL, approved_at=NULL, updated_at=? WHERE id=? AND status='ready'",
+                           (now_iso(), c["id"])):
+        record("content", c["id"], c["brand_id"], who, "change", "Nội dung bị sửa sau khi duyệt → quay lại Chờ duyệt")
+
+
 def _ensure_flow_work(request, st):
+    _work_not_running(st["work"])
     if st["work"]:
         return one("SELECT * FROM ai_works WHERE id=?", (st["work"]["id"],))
     bid = st["brand_id"]
@@ -4991,19 +5225,26 @@ def save_flow_content(request: Request, item_type: str, item_id: int, body: Flow
     vs = json.loads(w["versions"] or "[]")
     clean = ai.clean_work({**st["data"], **(body.data or {})}, st["kind"])
     who = actor(request)
-    if vs:
-        vs[-1]["data"] = clean
-        vs[-1]["edited_by"] = who
+    changed = clean != ai.clean_work(st["data"], st["kind"])
+    if body.approve:
+        x = st["content"] if st["content"] and st["content"]["status"] not in ("posted", "cancelled") else None
+        _check_publishable(clean["caption"], x and x["checklist"], bool(clean["script"] or clean["slides"] or (not x and clean["hook"])),
+                           (clean["hook"], clean["cta"]))
+    v = _cur_version(w, vs)
+    if v:
+        v["data"] = clean
+        v["edited_by"] = who
     else:
-        vs.append({"n": 1, "data": clean, "feedback": "", "created_at": now_iso(), "created_by": who})
-    cur_n = vs[-1]["n"]
+        v = {"n": 1, "data": clean, "feedback": "", "created_at": now_iso(), "created_by": who}
+        vs.append(v)
+    cur_n = v["n"]
     if body.approve:
         execute(
             "UPDATE ai_works SET kind=?, status='approved', versions=?, approved_version=?, approved_by=?, approved_at=?, updated_at=? WHERE id=?",
             (st["kind"], json.dumps(vs, ensure_ascii=False), cur_n, who, now_iso(), now_iso(), w["id"]),
         )
         if st["content"] and st["content"]["status"] not in ("posted", "cancelled"):
-            cap = clean["caption"] + ("\n\n" + " ".join(clean["hashtags"]) if clean["hashtags"] else "")
+            cap = _full_caption(clean)
             execute("UPDATE contents SET caption=?, status='ready', approved_by=?, approved_at=?, updated_at=? WHERE id=?",
                     (cap, who, now_iso(), now_iso(), st["content"]["id"]))
         if item_type == "task":
@@ -5014,8 +5255,9 @@ def save_flow_content(request: Request, item_type: str, item_id: int, body: Flow
         execute("UPDATE ai_works SET kind=?, versions=?, status=CASE WHEN status='approved' THEN 'approved' ELSE 'review' END, updated_at=? WHERE id=?",
                 (st["kind"], json.dumps(vs, ensure_ascii=False), now_iso(), w["id"]))
         if st["content"] and clean["caption"]:
-            cap = clean["caption"] + ("\n\n" + " ".join(clean["hashtags"]) if clean["hashtags"] else "")
-            execute("UPDATE contents SET caption=?, updated_at=? WHERE id=?", (cap, now_iso(), st["content"]["id"]))
+            execute("UPDATE contents SET caption=?, updated_at=? WHERE id=?", (_full_caption(clean), now_iso(), st["content"]["id"]))
+        if changed:                          # sửa sau khi đã duyệt → phải duyệt lại
+            _reopen_flow(st, w["id"], who)
         if item_type == "task" and (clean["caption"] or clean["hook"]):
             execute("UPDATE tasks SET result=?, status=CASE WHEN status='todo' THEN 'doing' ELSE status END, updated_at=? WHERE id=?",
                     (clean["caption"] or clean["hook"], now_iso(), item_id))
@@ -5049,15 +5291,18 @@ def regen_flow_field(request: Request, item_type: str, item_id: int, body: Regen
         new_data = ai.regen_field(ws, user(request).get("id"), ctx_blocks, cur_data, st["kind"], body.field, body.instruction)
     except ai.AIError as e:
         _ai_err(e)
+    w = one("SELECT * FROM ai_works WHERE id=?", (w["id"],)) or w      # AI chạy lâu: lấy lại bản mới nhất
     vs = json.loads(w["versions"] or "[]")
     who = actor(request)
-    if vs:
-        vs[-1]["data"] = new_data
-        vs[-1]["edited_by"] = who
+    v = _cur_version(w, vs)
+    if v:
+        v["data"] = new_data
+        v["edited_by"] = who
     else:
         vs.append({"n": 1, "data": new_data, "feedback": body.instruction, "created_at": now_iso(), "created_by": who})
     execute("UPDATE ai_works SET kind=?, versions=?, updated_at=? WHERE id=?",
             (st["kind"], json.dumps(vs, ensure_ascii=False), now_iso(), w["id"]))
+    _reopen_flow(st, w["id"], who)
     record(item_type, item_id, st["brand_id"], who, "comment", f"AI tạo lại mục {body.field}" + (f": {body.instruction}" if body.instruction else ""))
     return _flow_load(request, item_type, item_id)
 
@@ -5080,13 +5325,18 @@ def _sync_flow_work_from_item(request, item_type, item_id, brand_id, title, capt
         return
     kind = (w["kind"] if w else (_FMT_KIND.get(fmt or "") or ("video" if script else "caption")))
     vs = json.loads(w["versions"] or "[]") if w else []
-    base = dict((vs[-1].get("data") if vs else None) or {
+    v = _cur_version(w, vs) if w else None
+    base = dict((v.get("data") if v else None) or {
         "title": title, "hook": "", "script": [], "slides": [],
         "caption": "", "hashtags": [], "comments": [], "cta": "", "notes": "",
     })
     if title:
         base["title"] = title
     if caption is not None:
+        tags = " ".join(hashtags if hashtags is not None else base.get("hashtags") or [])
+        caption = caption.rstrip()
+        if tags and caption.endswith(tags):          # caption của bài đã gồm hashtag: tách ra để không bị lặp
+            caption = caption[:-len(tags)].rstrip()
         base["caption"] = caption
     if hook is not None:
         base["hook"] = hook
@@ -5104,9 +5354,9 @@ def _sync_flow_work_from_item(request, item_type, item_id, brand_id, title, capt
     clean = ai.clean_work(base, kind)
     now = now_iso()
     if w:
-        if vs:
-            vs[-1]["data"] = clean
-            vs[-1]["edited_by"] = who
+        if v:
+            v["data"] = clean
+            v["edited_by"] = who
         else:
             vs.append({"n": 1, "data": clean, "feedback": "", "created_at": now, "created_by": who})
         execute("UPDATE ai_works SET kind=?, title=?, versions=?, updated_at=? WHERE id=?",
@@ -5136,8 +5386,8 @@ class MediaAttachIn(BaseModel):
 @app.post("/api/media/attach")
 def attach_local_media(request: Request, body: MediaAttachIn):
     """Cầu nối cho Claude Core (MCP attach_media) gắn file video/giọng đọc đã tạo xong trên máy chủ vào UI."""
-    if not INTERNAL_MODE and not is_claude(request):
-        raise HTTPException(403, "Chỉ dùng trong chế độ nội bộ hoặc qua MCP Claude trên máy chủ")
+    if not is_claude(request):          # nhận đường dẫn file trên máy chủ: chỉ Claude dùng, nhân viên thì tải file lên
+        raise HTTPException(403, "Chỉ Claude trên máy chủ dùng được")
     check_brand(request, body.brand_id)
     from pathlib import Path
     p = Path((body.local_path or "").strip()).expanduser()
@@ -5198,13 +5448,14 @@ async def upload_flow_media(request: Request, item_type: str, item_id: int,
 def complete_flow_post(request: Request, item_type: str, item_id: int, body: CompletePostIn):
     require_manager(request)
     st = _flow_load(request, item_type, item_id)
-    url = (body.post_url or "").strip()
-    if url and not re.match(r"^https?://", url, re.I):
-        url = "https://" + url
+    url = _check_url(body.post_url)
     who = actor(request)
     linked = None
     if st["content"]:
-        res = learning.mark_content_posted(st["content"]["id"], url)
+        if st["content"]["status"] == "cancelled":
+            raise HTTPException(400, "Bài đã hủy, mở lại bài trước khi đánh dấu Đã đăng")
+        res = learning.mark_content_posted(st["content"]["id"], url, None, who)
+        _sync_tasks_from_content(st["content"], who)
         linked = res["linked_post_id"] if res else None
         execute("UPDATE tasks SET status='done', link=COALESCE(NULLIF(?, ''), link), updated_at=? WHERE content_id=? AND deleted_at IS NULL",
                 (url, now_iso(), st["content"]["id"]))
@@ -5244,13 +5495,13 @@ def brand_gdrive_start(request: Request, bid: str):
 def gdrive_callback(code: Optional[str] = None, state: Optional[str] = None, error: Optional[str] = None):
     from fastapi.responses import HTMLResponse, RedirectResponse
     if error:
-        return HTMLResponse(f"<h3>Không kết nối được Google Drive</h3><p>{error}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
+        return HTMLResponse(f"<h3>Không kết nối được Google Drive</h3><p>{escape(error)}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
     if not code or not state:
         return HTMLResponse("<h3>Thiếu mã ủy quyền Google Drive</h3><a href='/'>Quay lại SocialHub</a>", status_code=400)
     try:
         conn_row = gdrive.handle_callback(code, state)
-    except gdrive.DriveError as e:
-        return HTMLResponse(f"<h3>Lỗi kết nối Google Drive</h3><p>{e}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
+    except (gdrive.DriveError, httpx.HTTPError) as e:
+        return HTMLResponse(f"<h3>Lỗi kết nối Google Drive</h3><p>{escape(str(e))}</p><a href='/'>Quay lại SocialHub</a>", status_code=400)
     flag = "ok" if conn_row.get("folder_id") else "need_folder"
     return RedirectResponse(url=f"/?gdrive={flag}&brand={conn_row['brand_id']}", status_code=302)
 
@@ -5265,7 +5516,7 @@ def brand_gdrive_link(request: Request, bid: str, body: GDriveLinkIn):
     check_brand(request, bid)
     try:
         res = gdrive.link_folder(bid, body.folder_ref)
-    except gdrive.DriveError as e:
+    except (gdrive.DriveError, httpx.HTTPError) as e:
         raise HTTPException(400, str(e))
     record("brand", 0, bid, actor(request), "comment", f"Gắn thư mục Google Drive ({res['synced_files']} file)")
     return res
@@ -5278,7 +5529,7 @@ def brand_gdrive_create(request: Request, bid: str):
     b = _raw_brand(bid)
     try:
         res = gdrive.create_project_folder(bid, b.get("name") or bid)
-    except gdrive.DriveError as e:
+    except (gdrive.DriveError, httpx.HTTPError) as e:
         raise HTTPException(400, str(e))
     record("brand", 0, bid, actor(request), "comment", f"Tạo thư mục dự án trên Google Drive: SocialHub/{b.get('name') or bid}")
     return res
@@ -5290,7 +5541,7 @@ def brand_gdrive_sync(request: Request, bid: str):
     check_brand(request, bid)
     try:
         return gdrive.sync_brand(bid)
-    except gdrive.DriveError as e:
+    except (gdrive.DriveError, httpx.HTTPError) as e:
         raise HTTPException(400, str(e))
 
 
@@ -5338,7 +5589,7 @@ def brand_gdrive_disconnect(request: Request, bid: str):
     return {"ok": True}
 
 
-# ---------------------------------------------------------------- Quy trình B1, B3, B13-B14
+# ---------------------------------------------------------------- Đặc tả dự án, cấu hình kênh, cải tiến
 
 class SpecIn(BaseModel):
     industry: Optional[str] = None
@@ -5374,13 +5625,13 @@ def put_brand_spec(request: Request, bid: str, body: SpecIn):
     check_brand(request, bid)
     sp = workflow.save_spec(bid, body.model_dump(exclude_unset=True), who=actor(request))
     b = get_brand(bid) or {"accounts": {}}
-    record("brand", 0, bid, actor(request), "change", "Cập nhật đặc tả dự án (B1) & nạp context (B2)")
+    record("brand", 0, bid, actor(request), "change", "Cập nhật đặc tả dự án & nạp vào bộ nhớ dự án")
     return {"spec": sp, "missing_fields": workflow.missing_spec_fields(sp, b.get("accounts") or {})}
 
 
 @app.post("/api/spec/ai-fill")
 def spec_ai_fill(request: Request, body: SpecFillIn):
-    """B1: AI dựa trên các trường đã nhập để tự điền 1 hoặc tất cả các ô còn trống."""
+    """AI dựa trên các trường đã nhập để tự điền 1 hoặc tất cả các ô còn trống."""
     require_manager(request)
     if not ai.enabled():
         raise HTTPException(400, "Máy chủ chưa bật Claude AI.")
@@ -5415,7 +5666,7 @@ def put_channel_trends(request: Request, bid: str, account_key: str, body: Chann
     require_manager(request)
     check_brand(request, bid)
     res = workflow.save_channel_trends(bid, account_key, body.trend_links, body.trend_keywords)
-    record("brand", 0, bid, actor(request), "change", f"Cập nhật link trend & từ khóa cho kênh {account_key} (B3.1)")
+    record("brand", 0, bid, actor(request), "change", f"Cập nhật link trend & từ khóa cho kênh {account_key}")
     return res
 
 
@@ -5454,7 +5705,7 @@ def confirm_channel_audience_api(request: Request, bid: str, account_key: str, b
     require_manager(request)
     check_brand(request, bid)
     res = workflow.confirm_channel_audience(bid, account_key, body.audience, actor(request))
-    record("brand", 0, bid, actor(request), "change", f"Xác nhận đối tượng thu hút kênh {account_key} (B3.2)")
+    record("brand", 0, bid, actor(request), "change", f"Xác nhận đối tượng thu hút kênh {account_key}")
     return res
 
 
@@ -5468,7 +5719,7 @@ async def upload_channel_avatar(request: Request, bid: str, account_key: str,
         res = workflow.add_channel_avatar(bid, account_key, data, file.filename or "avatar.jpg", note, actor(request))
     except ValueError as e:
         raise HTTPException(400, str(e))
-    record("brand", 0, bid, actor(request), "comment", f"Tải ảnh nhân vật đại diện cho kênh {account_key} (B3.3)")
+    record("brand", 0, bid, actor(request), "comment", f"Tải ảnh nhân vật đại diện cho kênh {account_key}")
     return res
 
 
@@ -5487,7 +5738,7 @@ def serve_channel_avatar(request: Request, rel_path: str):
     return FileResponse(p)
 
 
-# ---- B13 - B14: Đề xuất cải tiến & Chốt cho tool làm bán tự động ----
+# ---- Đề xuất cải tiến & Chốt cho tool làm bán tự động ----
 
 class ImprovementIn(BaseModel):
     title: str
@@ -5506,7 +5757,7 @@ def get_brand_improvements(request: Request, bid: str):
 @app.post("/api/brands/{bid}/improvements/propose")
 def propose_brand_improvements(request: Request, bid: str):
     require_manager(request)
-    check_brand(request) if False else check_brand(request, bid)
+    check_brand(request, bid)
     if not ai.enabled():
         raise HTTPException(400, "Máy chủ chưa bật Claude AI.")
     ws = accounts.project_workspace(bid) or auth.current_ws(request) or 1
@@ -5514,7 +5765,7 @@ def propose_brand_improvements(request: Request, bid: str):
         items = workflow.ai_propose_improvements(ws, user(request).get("id"), bid, who=actor(request))
     except ai.AIError as e:
         _ai_err(e)
-    record("brand", 0, bid, actor(request), "comment", f"AI đề xuất {len(items)} cải tiến kênh (B13)")
+    record("brand", 0, bid, actor(request), "comment", f"AI đề xuất {len(items)} cải tiến kênh")
     return {"created": items, "items": workflow.list_improvements(bid)}
 
 
@@ -5535,18 +5786,20 @@ class ImpApproveIn(BaseModel):
 
 @app.post("/api/brands/{bid}/improvements/{iid}/approve")
 def approve_brand_improvement(request: Request, bid: str, iid: int, body: ImpApproveIn):
-    """B14: Nhân sự chốt đề xuất cải tiến -> đẩy yêu cầu bán tự động cho Claude Core chạy an toàn có giới hạn/ngày."""
+    """Nhân sự chốt đề xuất cải tiến -> đẩy yêu cầu bán tự động cho Claude Core chạy an toàn có giới hạn/ngày."""
     require_manager(request)
     check_brand(request, bid)
     workflow.ensure_schema()
     it = one("SELECT * FROM improvements WHERE id=? AND brand_id=?", (iid, bid))
     if not it:
         raise HTTPException(404, "Không có đề xuất cải tiến này")
+    if not execute_count("UPDATE improvements SET status='running', updated_at=? WHERE id=? AND status='proposed'", (now_iso(), iid)):
+        raise HTTPException(409, "Đề xuất này đã được chốt hoặc bỏ qua rồi")
     lim = max(1, min(10, int(body.daily_limit or it["daily_limit"] or 3)))
     who = actor(request)
     cat_lbl = workflow.IMP_CATS.get(it["category"], it["category"])
     req_txt = (
-        f"[B14 — ĐÃ CHỐT CẢI TIẾN BÁN TỰ ĐỘNG] Loại: {cat_lbl}\n"
+        f"[ĐÃ CHỐT CẢI TIẾN BÁN TỰ ĐỘNG] Loại: {cat_lbl}\n"
         f"Kênh: {it['account_key'] or 'toàn dự án'}\n"
         f"Tiêu đề: {it['title']}\n"
         f"Chi tiết kế hoạch:\n{it['detail']}\n"
@@ -5560,7 +5813,7 @@ def approve_brand_improvement(request: Request, bid: str, iid: int, body: ImpApp
         "UPDATE improvements SET status='running', daily_limit=?, request_id=?, approved_by=?, updated_at=? WHERE id=?",
         (lim, rid, who, now_iso(), iid),
     )
-    record("brand", 0, bid, who, "change", f"Chốt cải tiến B14 '{it['title']}' -> giao Claude Core chạy (YC #{rid})")
+    record("brand", 0, bid, who, "change", f"Chốt cải tiến '{it['title']}' -> giao Claude Core chạy (YC #{rid})")
     return {"ok": True, "request_id": rid, "item": one("SELECT * FROM improvements WHERE id=?", (iid,))}
 
 
@@ -5568,7 +5821,10 @@ def approve_brand_improvement(request: Request, bid: str, iid: int, body: ImpApp
 def reject_brand_improvement(request: Request, bid: str, iid: int):
     require_manager(request)
     check_brand(request, bid)
-    execute("UPDATE improvements SET status='rejected', updated_at=? WHERE id=? AND brand_id=?", (now_iso(), iid, bid))
+    workflow.ensure_schema()
+    if not execute_count("UPDATE improvements SET status='rejected', updated_at=? WHERE id=? AND brand_id=? AND status='proposed'",
+                         (now_iso(), iid, bid)):
+        raise HTTPException(409, "Đề xuất này đã được chốt hoặc bỏ qua rồi")
     return {"ok": True}
 
 
@@ -5576,13 +5832,37 @@ def reject_brand_improvement(request: Request, bid: str, iid: int):
 def delete_brand_improvement(request: Request, bid: str, iid: int):
     require_manager(request)
     check_brand(request, bid)
+    workflow.ensure_schema()
     execute("DELETE FROM improvements WHERE id=? AND brand_id=?", (iid, bid))
     return {"ok": True}
 
 
+def _bind():
+    """Giữ cổng TRƯỚC khi khởi động: mở nhầm server lần 2 thì dừng ngay, không để 2 server cùng chạy lịch và Claude."""
+    probe = "127.0.0.1" if HOST in ("0.0.0.0", "") else HOST
+    try:
+        socket.create_connection((probe, PORT), timeout=1).close()
+        return None
+    except OSError:
+        pass
+    s = socket.socket(socket.AF_INET6 if ":" in HOST else socket.AF_INET, socket.SOCK_STREAM)
+    if os.name != "nt":                      # trên Windows, REUSEADDR cho phép 2 server cùng giữ 1 cổng
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind((HOST, PORT))
+    except OSError as e:
+        print(f"Không mở được cổng {PORT}: {e}")
+        return None
+    return s
+
+
 def run():
+    sock = _bind()
+    if not sock:
+        print(f"SocialHub đang chạy sẵn ở cổng {PORT} (hoặc cổng bị phần mềm khác giữ), không mở thêm.")
+        sys.exit(1)
     print(f"SocialHub {VERSION} đang chạy: http://{'localhost' if HOST in ('127.0.0.1', '0.0.0.0') else HOST}:{PORT}")
-    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+    uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, log_level="warning")).run(sockets=[sock])
 
 
 if __name__ == "__main__":

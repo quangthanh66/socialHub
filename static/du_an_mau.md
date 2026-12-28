@@ -8,9 +8,19 @@
 (Xoá dòng kênh dự án không có.)
 
 ## Giới thiệu
-- Dự án/thương hiệu làm gì, bán gì, ở đâu.
+- Dự án/thương hiệu làm gì, ở đâu.
+
+## Ngành hàng
+- Vd: Đồ uống, quán cà phê.
+
+## Khách hàng mục tiêu
+- Độ tuổi, nghề nghiệp, sở thích, nơi ở.
+
+## Sản phẩm / Dịch vụ
 - Sản phẩm/dịch vụ chủ lực.
-- Khách hàng mục tiêu: độ tuổi, nghề nghiệp, sở thích.
+
+## Điểm khác biệt
+- Vì sao khách chọn mình thay vì nơi khác.
 
 ## Kênh & tuyến nội dung
 - Mỗi kênh đăng gì, bao nhiêu bài/tuần.

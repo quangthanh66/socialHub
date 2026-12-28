@@ -328,23 +328,39 @@ def _refresh_if_needed(conn_row):
     return tok
 
 
+def _api(resp, plat):
+    """Đọc JSON và BÁO LỖI nếu nền tảng trả lỗi (token hết hạn...), không coi như kênh có 0 bài."""
+    try:
+        d = resp.json()
+    except ValueError:
+        raise OAuthError(f"{plat} trả về dữ liệu không đọc được (HTTP {resp.status_code})")
+    err = d.get("error") if isinstance(d, dict) else None
+    code = err.get("code") if isinstance(err, dict) else err
+    if resp.status_code >= 400 or (err and code not in (0, "ok")):
+        msg = (err.get("message") if isinstance(err, dict) else err) or f"HTTP {resp.status_code}"
+        if resp.status_code == 401 or code in (190, 401, "access_token_invalid"):
+            msg = f"401 token hết hạn, hãy kết nối lại kênh ({msg})"
+        raise OAuthError(str(msg)[:250])
+    return d
+
+
 def _fetch_channel_data(plat, ext_id, tok):
     """Đọc số liệu kênh + bài gần đây từ API chính thức -> (stats_dict, posts_list)."""
-    today = date.today().isoformat()
+    today = datetime.now(posts_mod.VN).date().isoformat()
     stats_out, posts_out = {}, []
 
     if plat == "facebook":
         g = f"https://graph.facebook.com/{META_GRAPH_VERSION}"
-        pg = httpx.get(f"{g}/{ext_id}", params={"fields": "followers_count,fan_count", "access_token": tok}, timeout=30).json()
+        pg = _api(httpx.get(f"{g}/{ext_id}", params={"fields": "followers_count,fan_count", "access_token": tok}, timeout=30), plat)
         if pg.get("followers_count") is not None:
             stats_out["followers"] = pg["followers_count"]
         elif pg.get("fan_count") is not None:
             stats_out["followers"] = pg["fan_count"]
-        feed = httpx.get(
+        feed = _api(httpx.get(
             f"{g}/{ext_id}/posts",
             params={"fields": "id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)", "limit": 25, "access_token": tok},
             timeout=30,
-        ).json().get("data") or []
+        ), plat).get("data") or []
         for p in feed:
             posts_out.append({
                 "ext_id": p["id"], "url": p.get("permalink_url"), "published_at": posts_mod.to_vn(p.get("created_time")),
@@ -356,16 +372,16 @@ def _fetch_channel_data(plat, ext_id, tok):
 
     elif plat == "instagram":
         g = f"https://graph.facebook.com/{META_GRAPH_VERSION}"
-        ig = httpx.get(f"{g}/{ext_id}", params={"fields": "followers_count,media_count", "access_token": tok}, timeout=30).json()
+        ig = _api(httpx.get(f"{g}/{ext_id}", params={"fields": "followers_count,media_count", "access_token": tok}, timeout=30), plat)
         if ig.get("followers_count") is not None:
             stats_out["followers"] = ig["followers_count"]
         if ig.get("media_count") is not None:
-            stats_out["posts"] = ig["media_count"]
-        med = httpx.get(
+            stats_out["media_count"] = ig["media_count"]
+        med = _api(httpx.get(
             f"{g}/{ext_id}/media",
             params={"fields": "id,caption,media_type,media_product_type,permalink,timestamp,like_count,comments_count", "limit": 25, "access_token": tok},
             timeout=30,
-        ).json().get("data") or []
+        ), plat).get("data") or []
         for m in med:
             mt = (m.get("media_type") or "").upper()
             fmt = "video_ngan" if m.get("media_product_type") == "REELS" else ("carousel" if mt == "CAROUSEL_ALBUM" else ("video" if mt == "VIDEO" else "anh"))
@@ -377,25 +393,25 @@ def _fetch_channel_data(plat, ext_id, tok):
 
     elif plat == "youtube":
         h = {"Authorization": f"Bearer {tok}"}
-        ch = httpx.get("https://www.googleapis.com/youtube/v3/channels",
-                       params={"part": "statistics,contentDetails", "id": ext_id}, headers=h, timeout=30).json()
+        ch = _api(httpx.get("https://www.googleapis.com/youtube/v3/channels",
+                            params={"part": "statistics,contentDetails", "id": ext_id}, headers=h, timeout=30), plat)
         items = ch.get("items") or []
         if items:
             st = items[0].get("statistics") or {}
             if st.get("subscriberCount") is not None:
                 stats_out["followers"] = int(st["subscriberCount"])
             if st.get("viewCount") is not None:
-                stats_out["views"] = int(st["viewCount"])
+                stats_out["views_total"] = int(st["viewCount"])      # tổng trọn đời, KHÔNG phải lượt xem trong ngày
             if st.get("videoCount") is not None:
-                stats_out["posts"] = int(st["videoCount"])
+                stats_out["media_count"] = int(st["videoCount"])
             uploads = ((items[0].get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
             if uploads:
-                pl = httpx.get("https://www.googleapis.com/youtube/v3/playlistItems",
-                               params={"part": "contentDetails", "playlistId": uploads, "maxResults": 25}, headers=h, timeout=30).json()
+                pl = _api(httpx.get("https://www.googleapis.com/youtube/v3/playlistItems",
+                                    params={"part": "contentDetails", "playlistId": uploads, "maxResults": 25}, headers=h, timeout=30), plat)
                 vids = [x["contentDetails"]["videoId"] for x in (pl.get("items") or []) if (x.get("contentDetails") or {}).get("videoId")]
                 if vids:
-                    vr = httpx.get("https://www.googleapis.com/youtube/v3/videos",
-                                   params={"part": "snippet,statistics,contentDetails", "id": ",".join(vids)}, headers=h, timeout=30).json()
+                    vr = _api(httpx.get("https://www.googleapis.com/youtube/v3/videos",
+                                        params={"part": "snippet,statistics,contentDetails", "id": ",".join(vids)}, headers=h, timeout=30), plat)
                     for v in vr.get("items") or []:
                         sn, vst = v.get("snippet") or {}, v.get("statistics") or {}
                         dur = (v.get("contentDetails") or {}).get("duration") or ""
@@ -413,18 +429,18 @@ def _fetch_channel_data(plat, ext_id, tok):
 
     elif plat == "tiktok":
         h = {"Authorization": f"Bearer {tok}"}
-        u = httpx.get("https://open.tiktokapis.com/v2/user/info/",
-                      params={"fields": "follower_count,likes_count,video_count"}, headers=h, timeout=30).json()
+        u = _api(httpx.get("https://open.tiktokapis.com/v2/user/info/",
+                           params={"fields": "follower_count,likes_count,video_count"}, headers=h, timeout=30), plat)
         ud = (u.get("data") or {}).get("user") or {}
         if ud.get("follower_count") is not None:
             stats_out["followers"] = ud["follower_count"]
         if ud.get("likes_count") is not None:
-            stats_out["likes"] = ud["likes_count"]
+            stats_out["likes_total"] = ud["likes_count"]               # tổng trọn đời
         if ud.get("video_count") is not None:
-            stats_out["posts"] = ud["video_count"]
-        vl = httpx.post("https://open.tiktokapis.com/v2/video/list/",
+            stats_out["media_count"] = ud["video_count"]
+        vl = _api(httpx.post("https://open.tiktokapis.com/v2/video/list/",
                         params={"fields": "id,title,share_url,create_time,view_count,like_count,comment_count,share_count"},
-                        json={"max_count": 20}, headers={**h, "Content-Type": "application/json"}, timeout=30).json()
+                        json={"max_count": 20}, headers={**h, "Content-Type": "application/json"}, timeout=30), plat)
         for v in (vl.get("data") or {}).get("videos") or []:
             posts_out.append({
                 "ext_id": str(v["id"]), "url": v.get("share_url"),
@@ -470,7 +486,7 @@ def sync_all():
     """Chạy định kỳ: đồng bộ mọi kết nối OAuth đang hoạt động."""
     ensure_schema()
     ok, fail = 0, 0
-    for c in query("SELECT brand_id, platform FROM oauth_connections WHERE status='connected'"):
+    for c in query("SELECT brand_id, platform FROM oauth_connections WHERE status IN ('connected', 'error')"):    # 'error' = lỗi tạm (mạng...), thử lại
         try:
             sync_connection(c["brand_id"], c["platform"])
             ok += 1
