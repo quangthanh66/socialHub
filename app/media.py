@@ -342,6 +342,66 @@ def inspect_video_file(local_path):
     return info
 
 
+_MAGIC = {
+    ".mp4": lambda b: b[4:8] in (b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide"),
+    ".webm": lambda b: b[:4] == b"\x1a\x45\xdf\xa3",
+    ".mp3": lambda b: b[:3] == b"ID3" or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0),
+    ".wav": lambda b: b[:4] in (b"RIFF", b"RF64"),
+    ".ogg": lambda b: b[:4] == b"OggS",
+}
+_MAGIC[".mov"] = _MAGIC[".m4a"] = _MAGIC[".mp4"]
+_MAGIC[".mkv"] = _MAGIC[".webm"]
+
+
+def _mp4_cut(b):
+    """File mp4/mov/m4a bị cụt (tải dở): có khối dữ liệu khai dài hơn phần còn lại của file."""
+    pos, n = 0, len(b)
+    while pos + 8 <= n:
+        size, kind = int.from_bytes(b[pos:pos + 4], "big"), b[pos + 4:pos + 8]
+        if size == 1:
+            size = int.from_bytes(b[pos + 8:pos + 16], "big")
+        if size < 8:                    # 0 = kéo tới hết file
+            return False
+        if pos + size > n:
+            return kind in (b"moov", b"mdat")
+        pos += size
+    return False
+
+
+def check_media_bytes(data, ext, kind):
+    """Chặn file hỏng hoặc file khác đổi đuôi thành .mp4/.mp3... trước khi lưu."""
+    what = "video" if kind == "video" else "âm thanh"
+    bad = MediaError(f"File này không phải {what} hợp lệ hoặc đã bị hỏng. Mở thử trên máy, xuất lại rồi tải lên.")
+    if _MAGIC[".mp4"](data[:16]) and _mp4_cut(data):
+        raise MediaError(f"File {what} bị thiếu phần cuối (có thể tải về chưa xong). Tải lại file gốc rồi gửi lên.")
+    fp = ffprobe_path()
+    if not fp:                          # máy không có ffprobe: chỉ xem được phần đầu file
+        if not _MAGIC[ext](data[:16]):
+            raise bad
+        return
+    fd, tmp = tempfile.mkstemp(suffix=ext)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        r = _ff_run([fp, "-v", "error", "-print_format", "json", "-show_entries", "format=format_name:stream=codec_type", tmp], 60)
+        meta = json.loads(r.stdout or "{}") if r.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        log("WARNING", f"Không kiểm được file media bằng ffprobe: {e}")
+        if not _MAGIC[ext](data[:16]):
+            raise bad
+        return
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    fmt = (meta.get("format") or {}).get("format_name") or ""
+    types = {s.get("codec_type") for s in meta.get("streams") or []}
+    image = fmt.endswith("_pipe") or fmt in ("image2", "gif", "apng")          # ảnh đổi đuôi thành video
+    if image or ("video" if kind == "video" else "audio") not in types:
+        raise bad
+
+
 def save_source_video(data_bytes, filename):
     """Lưu video nguồn nhân viên tải lên để Claude kiểm tra chuẩn và edit."""
     if not data_bytes:
@@ -351,6 +411,7 @@ def save_source_video(data_bytes, filename):
     ext = Path(filename or "").suffix.lower()
     if ext not in ATTACH_EXT_MAP:
         raise MediaError("Chỉ hỗ trợ file video (.mp4, .mov, .webm, .mkv) hoặc âm thanh (.mp3, .wav, .m4a).")
+    check_media_bytes(data_bytes, ext, ATTACH_EXT_MAP[ext][0])
     src_dir = MEDIA_DIR / "sources"
     src_dir.mkdir(parents=True, exist_ok=True)
     safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(filename).stem)[:40] or "source"
@@ -1112,6 +1173,7 @@ def attach_file_bytes(wid, brand_id, data_bytes, filename, kind="", title="", co
         raise MediaError("Chỉ hỗ trợ file video (.mp4, .mov, .webm, .mkv) hoặc âm thanh (.mp3, .wav, .m4a, .ogg).")
     auto_kind, mime = ATTACH_EXT_MAP[ext]
     kind = kind if kind in ("video", "voice") else auto_kind
+    check_media_bytes(data_bytes, ext, kind)
     ttl = (title or Path(filename).stem or ("Video" if kind == "video" else "Giọng đọc"))[:120]
 
     # Tìm media_jobs cùng loại gắn với content_id / task_id / work_id để thêm phiên bản mới (hoặc tạo job mới)

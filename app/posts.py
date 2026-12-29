@@ -334,7 +334,8 @@ ALIASES = {
     "saves": ["saves", "saved", "favorites", "add_to_favorites", "total_favorites", "luu", "luot_luu", "yeu_thich"],
     "format": ["format", "dinh_dang", "loai", "loai_bai", "type", "post_type"],
 }
-_FORMAT_WORDS = {"video_ngan": ["reel", "short", "video_ngan", "tiktok"], "carousel": ["carousel", "album", "photo_mode", "anh_cuon"],
+METRIC_VI = {"likes": "thích", "comments": "bình luận", "shares": "chia sẻ", "saves": "lưu"}
+_FORMAT_WORDS = {"video_ngan": ["reel", "reels", "short", "video_ngan", "tiktok"], "carousel": ["carousel", "album", "photo_mode", "anh_cuon"],
                  "live": ["live"], "story": ["story", "stories"], "anh": ["anh", "photo", "image"], "video": ["video"],
                  "chu": ["chu", "text", "status"], "link": ["link"]}
 
@@ -434,6 +435,22 @@ def _date(v, dayfirst=True):
     return to_vn(s)
 
 
+def decode_text(raw):
+    """Bytes của file CSV -> chữ. Nhận UTF-8 và UTF-16 (Excel "Unicode Text"), có hoặc không có dấu BOM."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", errors="replace")
+    head = raw[:2000]
+    if head.count(0) > len(head) // 5:              # không có BOM: chữ Latin trong UTF-16 cứ 2 byte có 1 byte 0
+        return raw.decode("utf-16-be" if head[0::2].count(0) > head[1::2].count(0) else "utf-16-le", errors="replace")
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+def over_views(p):
+    """Các chỉ số lớn hơn lượt xem (vô lý, thường do nhầm cột hoặc đọc nhầm bài)."""
+    v = p.get("views")
+    return [m for m in ("likes", "comments", "shares", "saves") if v and p.get(m) is not None and p[m] > v]
+
+
 def csv_rows(text):
     """Chỉ đoán dấu phân cách từ dòng tiêu đề (Sniffer hay đoán sai luật dấu nháy, làm lệch cột)."""
     head = next((ln for ln in text.splitlines() if ln.strip()), "")
@@ -452,9 +469,8 @@ def read_table(raw, filename):
         start = next((i for i, r in enumerate(data[:15]) if sum(1 for c in r if isinstance(c, str) and c.strip()) >= 3), 0)
         data = data[start:]
     else:
-        text = raw.decode("utf-8-sig", errors="replace")
         try:
-            data = csv_rows(text)
+            data = csv_rows(decode_text(raw))
         except csv.Error as e:
             raise ValueError(f"File không phải CSV hợp lệ: {e}")
     if len(data) < 2:
@@ -476,7 +492,7 @@ def import_file(raw, filename, account_key, brand_id, platform, default_format=N
         raise ValueError("Không thấy cột lượt xem / lượt thích. Các cột trong file: " + ", ".join(header))
     if not any(f in col for f in ("url", "ext_id", "title")):
         raise ValueError("Cần ít nhất một cột link, mã video hoặc tiêu đề để phân biệt các bài. Các cột: " + ", ".join(header))
-    saved, skipped, no_date = 0, 0, 0
+    saved, skipped, no_date, odd = 0, 0, 0, []
     dayfirst = day_first(r[col["published_at"]] for r in data if "published_at" in col and col["published_at"] < len(r))
     limit = (datetime.now(VN) + timedelta(days=1)).strftime("%Y-%m-%d")
     for r in data:
@@ -493,6 +509,12 @@ def import_file(raw, filename, account_key, brand_id, platform, default_format=N
         p["format"] = _guess_format(get("format")) or default_format
         p["ext_id"] = str(get("ext_id") or "").strip() or _norm_url(p["url"]) or \
             "f:" + hashlib.md5(f"{p['published_at']}|{p['title']}".encode()).hexdigest()[:16]
+        bad = over_views(p)
+        if bad:                         # giống lúc đọc bằng trình duyệt: bỏ số vô lý, báo lại cho người nhập
+            odd.append(f"{(p['title'] or p['url'] or p['ext_id'])[:60]}: " +
+                       ", ".join(f"{METRIC_VI[m]} {p[m]:g}" for m in bad) + f" > lượt xem {p['views']:g}")
+            for m in bad:
+                p[m] = None
         pid = upsert(account_key, brand_id, platform, p, "csv")
         if pid:
             saved += 1
@@ -500,6 +522,12 @@ def import_file(raw, filename, account_key, brand_id, platform, default_format=N
                 no_date += 1
     used = {f: header[i] for f, i in col.items()}
     ignored = [h for i, h in enumerate(header) if i not in col.values() and h]
+    warns = []
+    if no_date:
+        warns.append(f"{no_date} bài không đọc được ngày đăng nên chưa hiện trong bảng (kiểm tra cột ngày)")
+    if odd:
+        warns.append(f"{len(odd)} bài có số lớn hơn lượt xem nên đã bỏ các số đó, kiểm tra lại file: " + "; ".join(odd[:5])
+                     + (f"; và {len(odd) - 5} bài khác" if len(odd) > 5 else ""))
     log("INFO", f"Import số liệu từng bài cho {account_key}: {saved} bài, bỏ qua {skipped} dòng")
     return {"saved": saved, "skipped": skipped, "columns": used, "ignored": ignored, "no_date": no_date,
-            "warning": f"{no_date} bài không đọc được ngày đăng nên chưa hiện trong bảng (kiểm tra cột ngày)" if no_date else None}
+            "rejected": odd, "warning": ". ".join(warns) or None}

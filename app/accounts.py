@@ -9,6 +9,7 @@
 import json
 import re
 import secrets
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 from .db import conn, execute, kv_get, kv_set, now_iso, one, query, tx
@@ -219,13 +220,45 @@ def user_by_email(email):
     return one("SELECT * FROM users WHERE email=?", (email,))
 
 
+def _name_key(name):
+    return " ".join(unicodedata.normalize("NFC", name or "").split()).casefold()
+
+
+def name_taken(name, uid=None):
+    """Nội bộ: việc được giao theo tên nên hai người không được trùng tên (không phân biệt hoa thường)."""
+    from .config import INTERNAL_MODE
+    k = _name_key(name)
+    return INTERNAL_MODE and any(_name_key(u["name"]) == k for u in query("SELECT id, name FROM users") if u["id"] != uid)
+
+
+def rename_user(uid, name):
+    """Đổi tên và chuyển luôn việc, bài, yêu cầu đang đứng tên cũ sang tên mới."""
+    from .config import INTERNAL_MODE
+    if name_taken(name, uid):
+        raise ValueError(f"Đã có người tên “{name}”. Thêm họ hoặc biệt danh để không lẫn việc của nhau.")
+    old = get_user(uid)["name"]
+    move = INTERNAL_MODE and old != name and not one("SELECT id FROM users WHERE name=? AND id!=?", (old, uid))
+    with tx() as c:
+        c.execute("UPDATE users SET name=? WHERE id=?", (name, uid))
+        if move:
+            c.execute("UPDATE tasks SET assignee=? WHERE assignee=?", (name, old))
+            c.execute("UPDATE contents SET assignee=? WHERE assignee=?", (name, old))
+            c.execute("UPDATE requests SET requested_by=? WHERE requested_by=?", (name, old))
+
+
 def create_user(email, name, password_hash, verified=False):
     """Tạo tài khoản + workspace riêng. Người đầu tiên: quản trị hệ thống, nhận luôn workspace chính."""
     ensure_schema()
     email = norm_email(email)
-    name = (name or "").strip()[:60] or email.split("@")[0]
+    given = (name or "").strip()[:60]
+    name = given or email.split("@")[0]
     if user_by_email(email):
         raise ValueError("Email này đã có tài khoản")
+    if given and name_taken(given):
+        raise ValueError(f"Đã có người tên “{given}”. Thêm họ hoặc biệt danh để không lẫn việc của nhau.")
+    base, i = name, 2
+    while name_taken(name):             # không nhập tên: tự thêm số cho khỏi trùng
+        name, i = f"{base} {i}", i + 1
     first = user_count() == 0
     uid = execute("INSERT INTO users(email, name, password_hash, email_verified, is_admin, created_at) VALUES (?,?,?,?,?,?)",
                   (email, name, password_hash, 1 if verified else 0, 1 if first else 0, now_iso()))

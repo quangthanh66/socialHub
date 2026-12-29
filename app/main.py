@@ -501,7 +501,10 @@ def update_account(request: Request, body: AccountIn):
         n = body.name.strip()[:60]
         if not n:
             raise HTTPException(400, "Nhập tên")
-        execute("UPDATE users SET name=? WHERE id=?", (n, u["id"]))
+        try:
+            accounts.rename_user(u["id"], n)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     if body.password is not None:
         _check_pw(body.password)
         row = one("SELECT password_hash FROM users WHERE id=?", (u["id"],))
@@ -2442,12 +2445,9 @@ def record_channel_posts(request: Request, body: ChannelPostsIn):
             d["published_at"] = None
         # Chốt chặn số vô lý: thích/bình luận/chia sẻ/lưu không thể lớn hơn lượt xem -> bỏ (thường do đọc nhầm số
         # của bài khác trên trang, vd Facebook tải sẵn reel kế tiếp).
-        v = d.get("views")
-        if v:
-            for m in ("likes", "comments", "shares", "saves"):
-                if d.get(m) is not None and d[m] > v:
-                    rejected.append(f"{url}: {m}={d[m]:g} > views={v:g}")
-                    d[m] = None
+        for m in posts_mod.over_views(d):
+            rejected.append(f"{url}: {m}={d[m]:g} > views={d['views']:g}")
+            d[m] = None
         if posts_mod.upsert(body.account_key, a.brand["id"], a.platform, d, src):
             saved += 1
             if not (one("SELECT published_at p FROM posts WHERE account_key=? AND (ext_id=? OR url=?) ORDER BY id DESC",
@@ -3330,7 +3330,7 @@ async def import_stats(request: Request, account_key: str = Form(...), file: Upl
     check_brand(request, _brand_of(account_key))
     raw = await file.read()
     try:
-        rows = posts_mod.csv_rows(raw.decode("utf-8-sig", errors="replace"))
+        rows = posts_mod.csv_rows(posts_mod.decode_text(raw))
     except csv.Error as e:
         raise HTTPException(400, f"File không phải CSV hợp lệ: {e}")
     if len(rows) < 2:
@@ -3340,7 +3340,7 @@ async def import_stats(request: Request, account_key: str = Form(...), file: Upl
     if day_col is None:
         raise HTTPException(400, f"Không thấy cột ngày (date/day/ngày). Các cột: {', '.join(header)}")
     dayfirst = posts_mod.day_first(r[day_col] for r in rows[1:] if len(r) > day_col)
-    saved, bad, today = 0, 0, _today()
+    saved, bad, odd, today = 0, 0, [], _today()
     for r in rows[1:]:
         if len(r) <= day_col:
             continue
@@ -3348,6 +3348,9 @@ async def import_stats(request: Request, account_key: str = Form(...), file: Upl
         if not day or day > today:
             bad += 1
             continue
+        row = {_norm_metric(h): posts_mod._num(r[i]) for i, h in enumerate(header) if i != day_col and i < len(r)}
+        if posts_mod.over_views(row):
+            odd.append(day)
         for i, h in enumerate(header):
             if i == day_col or i >= len(r) or not _norm_metric(h):
                 continue
@@ -3356,7 +3359,9 @@ async def import_stats(request: Request, account_key: str = Form(...), file: Upl
                 save_stat(account_key, day, _norm_metric(h), v, "csv")
                 saved += 1
     log("INFO", f"Import CSV cho {account_key}: {saved} giá trị, {bad} dòng ngày không đọc được")
-    return {"ok": True, "saved": saved, "bad_rows": bad}
+    return {"ok": True, "saved": saved, "bad_rows": bad,
+            "warning": f"{len(odd)} ngày có lượt thích/bình luận/chia sẻ lớn hơn lượt xem, kiểm tra lại file: "
+                       + ", ".join(odd[:5]) + ("…" if len(odd) > 5 else "") if odd else None}
 
 
 @app.get("/api/stats")
@@ -4711,8 +4716,8 @@ class MediaPatchIn(BaseModel):
 def patch_media_job(request: Request, jid: int, body: MediaPatchIn):
     require_manager(request)
     j = _media_get(request, jid)
-    if j["status"] not in ("quoted", "error"):
-        raise HTTPException(400, "Chỉ sửa được khi đang chờ đồng ý báo giá hoặc lỗi")
+    if j["status"] not in ("quoted", "error", "cancelled"):
+        raise HTTPException(400, "Chỉ sửa được khi đang chờ đồng ý báo giá, lỗi hoặc đã hủy")
     title = (body.title.strip()[:140] if body.title is not None else j["title"])
     txt = (body.script_text.strip()[:6000] if body.script_text is not None else j["script_text"])
     cfg = {**json.loads(j["config_json"] or "{}"), **(body.config or {})}
@@ -4770,8 +4775,8 @@ def _start_media_run(request, j, q, feedback):
 def confirm_media_job(request: Request, jid: int):
     require_manager(request)
     j = _media_get(request, jid)
-    if j["status"] not in ("quoted", "error"):
-        raise HTTPException(400, "Việc này không ở trạng thái chờ đồng ý báo giá")
+    if j["status"] not in ("quoted", "error", "cancelled"):
+        raise HTTPException(400, "Việc này không ở trạng thái chờ đồng ý báo giá, lỗi hoặc đã hủy")
     cfg = json.loads(j["config_json"] or "{}")
     q = media.redo_quote(j, cfg) if j["paid_runs"] >= 1 else media.quote(j["kind"], cfg, text=j["script_text"])
     return _start_media_run(request, j, q, j["pending_feedback"] or "")
@@ -4859,8 +4864,11 @@ def cancel_media_job(request: Request, jid: int):
         raise HTTPException(400, "Chỉ hủy được việc đang chờ đồng ý báo giá")
     if j["hold_id"]:
         billing.release(j["hold_id"], reason=f"Hủy việc media #{jid}")
-    new_st = "review" if json.loads(j["versions"] or "[]") else "cancelled"
-    execute("UPDATE media_jobs SET status=?, hold_id=NULL, pending_feedback=NULL, updated_at=? WHERE id=?", (new_st, now_iso(), jid))
+    vs = json.loads(j["versions"] or "[]")
+    cfg = vs[-1].get("config") if vs else None          # hủy lần làm lại: trả cấu hình về đúng bản gần nhất
+    cfg = json.dumps(cfg, ensure_ascii=False) if cfg and cfg.get("duration") else j["config_json"]
+    execute("UPDATE media_jobs SET status=?, hold_id=NULL, pending_feedback=NULL, config_json=?, updated_at=? WHERE id=?",
+            ("review" if vs else "cancelled", cfg, now_iso(), jid))
     return _media_out(one("SELECT * FROM media_jobs WHERE id=?", (jid,)))
 
 
@@ -5225,7 +5233,11 @@ def save_flow_content(request: Request, item_type: str, item_id: int, body: Flow
     vs = json.loads(w["versions"] or "[]")
     clean = ai.clean_work({**st["data"], **(body.data or {})}, st["kind"])
     who = actor(request)
-    changed = clean != ai.clean_work(st["data"], st["kind"])
+    before = ai.clean_work(st["data"], st["kind"])
+    changed = clean != before
+    # caption trống: chỉ ghi đè khi người dùng vừa xóa chữ đang có (popup vốn trống thì giữ caption ở bài)
+    cap_set = bool(clean["caption"].strip() or before["caption"].strip())
+    cap = _full_caption(clean) if clean["caption"].strip() else ""
     if body.approve:
         x = st["content"] if st["content"] and st["content"]["status"] not in ("posted", "cancelled") else None
         _check_publishable(clean["caption"], x and x["checklist"], bool(clean["script"] or clean["slides"] or (not x and clean["hook"])),
@@ -5244,9 +5256,8 @@ def save_flow_content(request: Request, item_type: str, item_id: int, body: Flow
             (st["kind"], json.dumps(vs, ensure_ascii=False), cur_n, who, now_iso(), now_iso(), w["id"]),
         )
         if st["content"] and st["content"]["status"] not in ("posted", "cancelled"):
-            cap = _full_caption(clean)
             execute("UPDATE contents SET caption=?, status='ready', approved_by=?, approved_at=?, updated_at=? WHERE id=?",
-                    (cap, who, now_iso(), now_iso(), st["content"]["id"]))
+                    (cap if cap_set else st["content"].get("caption"), who, now_iso(), now_iso(), st["content"]["id"]))
         if item_type == "task":
             execute("UPDATE tasks SET result=?, status=CASE WHEN status='todo' THEN 'review' ELSE status END, updated_at=? WHERE id=?",
                     (clean["caption"] or clean["hook"], now_iso(), item_id))
@@ -5254,11 +5265,11 @@ def save_flow_content(request: Request, item_type: str, item_id: int, body: Flow
     else:
         execute("UPDATE ai_works SET kind=?, versions=?, status=CASE WHEN status='approved' THEN 'approved' ELSE 'review' END, updated_at=? WHERE id=?",
                 (st["kind"], json.dumps(vs, ensure_ascii=False), now_iso(), w["id"]))
-        if st["content"] and clean["caption"]:
-            execute("UPDATE contents SET caption=?, updated_at=? WHERE id=?", (_full_caption(clean), now_iso(), st["content"]["id"]))
+        if st["content"] and cap_set:
+            execute("UPDATE contents SET caption=?, updated_at=? WHERE id=?", (cap, now_iso(), st["content"]["id"]))
         if changed:                          # sửa sau khi đã duyệt → phải duyệt lại
             _reopen_flow(st, w["id"], who)
-        if item_type == "task" and (clean["caption"] or clean["hook"]):
+        if item_type == "task" and (cap_set or clean["hook"] or before["hook"]):
             execute("UPDATE tasks SET result=?, status=CASE WHEN status='todo' THEN 'doing' ELSE status END, updated_at=? WHERE id=?",
                     (clean["caption"] or clean["hook"], now_iso(), item_id))
     return _flow_load(request, item_type, item_id)

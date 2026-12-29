@@ -2598,6 +2598,7 @@ async function openMediaJob(id, ver){
         <button class="b auto" onclick="cancelMediaJob(${id})">Hủy</button>
         ${!enough ? '<span class="small" style="color:var(--bad)">Có thể thiếu credit — mua thêm ở Cài đặt → Gói & credit</span>' : ''}<span></span></div></div>`;
   }
+  if (['cancelled', 'error'].includes(j.status) && mgr) h += `<div class="row" style="margin-top:10px;gap:8px;align-items:center"><button class="b p sm auto" onclick="retryMediaJob(${id}, ${j.quote_credits || 0})">↻ ${j.status === 'error' ? 'Thử lại' : 'Tạo lại'}</button><span class="small mute">Dùng lại đúng nội dung và cấu hình đã chọn.</span><span></span></div>`;
   if (v) {
     const src = `/api/media/assets/${v.asset_id}`;
     h += `<div class="sect"><h4>Bản ${v.n}${v.duration_sec ? ` (${v.duration_sec}s` + (isInternal() ? ')' : ` · ${v.is_free_redo ? 'miễn phí làm lại' : v.credits + ' credit'})`) : (isInternal() ? '' : ` (${v.is_free_redo ? 'miễn phí làm lại' : v.credits + ' credit'})`)}</h4>
@@ -2622,6 +2623,10 @@ async function openMediaJob(id, ver){
   if (j.status === 'running') MD_TIMER = setTimeout(() => { if (MD_OPEN === id && !$('#drawer').classList.contains('hidden')) openMediaJob(id); }, 3000);
 }
 async function confirmMediaJob(id){ try { await api(`/api/media/jobs/${id}/confirm`, J('POST', {})); toast('Đã giữ credit và bắt đầu tạo'); loadCredit(); loadMediaList(); openMediaJob(id); } catch(e){ toast(e.message); } }
+async function retryMediaJob(id, credits){
+  if (!isInternal() && !confirm(`Tạo lại (sẽ giữ tạm khoảng ${credits} credit)?`)) return;
+  try { await api(`/api/media/jobs/${id}/confirm`, J('POST', {})); toast('Đang tạo lại…'); loadCredit(); loadMediaList(); openMediaJob(id); } catch(e){ toast(e.message); }
+}
 async function redoMediaJob(id, isFree){
   const fb = ($('#mdFb') && $('#mdFb').value.trim()) || '';
   if (!isFree && !confirm('Xác nhận làm lại (sẽ giữ tạm credit theo báo giá)?')) return;
@@ -2787,7 +2792,7 @@ async function openFlowPopup(type, id, mode, keep){
       <b>📊 Bảng thông tin xuất video:</b>
       Thời lượng: <b>${(vLatest && vLatest.duration_sec) || (vObj && vObj.config && vObj.config.duration) || 24}s</b> ·
       Giọng đọc: <b>${esc(vVoiceObj ? vVoiceObj.name : (d.voice_id || 'Microsoft Edge'))}</b> ·
-      Trạng thái video: <b>${vObj ? (vObj.status==='approved'?'✓ Đã chốt':'Chờ duyệt') : 'Chưa xuất'}</b> ·
+      Trạng thái video: <b>${vObj ? esc(MD_ST_VI[vObj.status] || vObj.status) : 'Chưa xuất'}</b> ·
       Tiêu hao: <b>${vLatest ? (vLatest.credits ? vLatest.credits + ' credit' : '0 credit (nội bộ)') : '0 credit'}</b>
     </div>`;
     h += `</div>`;
